@@ -56,7 +56,13 @@ const INITIAL = {
 };
 
 function syncLabel(result) {
-  if (result.dirty) return "已保存网页进度 · 待上传手机/云端";
+  const state = result.sync?.state;
+  if (state === 'conflict') return '手机/云端和网页都有更新，请选择一份进度；两份已保留。';
+  if (state === 'auth_required') return '后台同步已暂停，请重新登录；服务器上的学习进度已保留。';
+  if (state === 'permission_required') return result.sync.message || '原服务未授权同步，请检查账号权限；学习进度已保留。';
+  if (state === 'error') return `后台同步失败，服务器进度已保留并会重试${result.sync.message ? `：${result.sync.message}` : ''}`;
+  if (state === 'syncing') return '已保存服务器进度 · 后台正在同步手机/云端…';
+  if (result.dirty) return result.backgroundSync ? '已保存服务器进度 · 后台将在五分钟内同步' : '已保存网页进度 · 待上传手机/云端';
   if (!result.lastAck) return "网页进度已读取 · 云端尚无确认记录";
   const raw = Number(result.lastAck);
   const date = new Date(
@@ -96,9 +102,10 @@ function useDaily(bookId, enabled) {
       validate(result);
       const previous = store.current.value;
       const stage = result.learning.current?.stage;
+      const sameQuestion = params.passive && previous.daily?.learning?.current?.wordId === result.learning.current?.wordId && previous.daily?.learning?.current?.type === result.learning.current?.type && previous.daily?.learning?.date === result.learning.date;
       patch({
         daily: result,
-        conflict: false,
+        conflict: result.sync?.state === 'conflict',
         error: null,
         status: syncLabel(result),
         mode:
@@ -111,7 +118,7 @@ function useDaily(bookId, enabled) {
           : previous.focus,
         turn:
           previous.turn +
-          (["state", "next", "answer"].includes(action) ? 1 : 0),
+          (!sameQuestion && ["state", "next", "answer"].includes(action) ? 1 : 0),
       });
     },
     [patch],
@@ -177,15 +184,15 @@ function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
             status: `手机/云端和网页进度都有更新，请手动选择。另一份会保留备份。${error.message ? ` ${error.message}` : ""}`,
           });
         } else if (error.status === 409) {
-          const conflict = current.value.conflict;
           patch({ status: "进度已被其他页面更新，正在重新读取…" });
           try {
             const result = await request({ action: "state" });
             if (!isCurrent()) return false;
             apply(result, "state", {});
             patch({
-              conflict,
-              status: "进度已重新读取，请确认当前任务后再操作。",
+              status: result.sync?.state === "conflict"
+                ? syncLabel(result)
+                : "进度已重新读取，请确认当前任务后再操作。",
             });
           } catch (refreshError) {
             if (isCurrent())
@@ -213,10 +220,15 @@ function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
 }
 
 function useDailyLifecycle({ enabled, store, patch, action }) {
+  const refresh = useCallback(() => {
+    if (enabled && navigator.onLine !== false && document.visibilityState !== "hidden" && !store.current.value.conflict) return action("state", {passive: true});
+    return false;
+  }, [action, enabled, store]);
   const autoSync = useCallback(() => {
     if (
       store.current.value.daily &&
       !store.current.value.conflict &&
+      !['auth_required', 'permission_required'].includes(store.current.value.daily?.sync?.state) &&
       navigator.onLine !== false &&
       document.visibilityState !== "hidden"
     )
@@ -241,7 +253,13 @@ function useDailyLifecycle({ enabled, store, patch, action }) {
           if (loaded && current.mounted && current.generation === generation)
             void autoSync();
         });
-    const timer = enabled ? window.setInterval(autoSync, SYNC_INTERVAL) : null;
+    const timer = enabled ? window.setInterval(() => {
+      if (store.current.value.daily?.backgroundSync) void refresh();
+      else void autoSync();
+    }, SYNC_INTERVAL) : null;
+    const statusTimer = enabled ? window.setInterval(() => {
+      if (store.current.value.daily?.backgroundSync) void refresh();
+    }, 30000) : null;
     const onVisible = () => {
       if (document.visibilityState === "visible") void autoSync();
     };
@@ -251,10 +269,11 @@ function useDailyLifecycle({ enabled, store, patch, action }) {
       current.mounted = false;
       current.generation++;
       window.clearInterval(timer);
+      window.clearInterval(statusTimer);
       window.removeEventListener("online", autoSync);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [action, autoSync, enabled, patch, store]);
+  }, [action, autoSync, enabled, patch, refresh, store]);
 }
 
 function Plan({ dailyNum, disabled, action }) {
@@ -694,11 +713,12 @@ function DailyBook({ active, bookId }) {
         studying={studying}
       />
       <div
-        className={`sync-strip${view.error || view.conflict ? " sync-warning" : ""}`}
+        className={`sync-strip${view.error || view.conflict || ['auth_required', 'permission_required', 'error'].includes(view.daily?.sync?.state) ? ' sync-warning' : ''}`}
       >
         <p id="daily-sync-status" role="status" aria-live="polite">
           {view.status}
         </p>
+        {view.daily?.sync?.state === 'auth_required' && <button type="button" onClick={openAccount}>重新登录</button>}
         <button
           id="daily-sync"
           type="button"

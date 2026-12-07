@@ -3,6 +3,7 @@ import {mkdir, chmod, open, readFile, rename, unlink} from 'node:fs/promises';
 import {join, resolve as resolvePath} from 'node:path';
 import {ApiError} from './api.mjs';
 import {emptySnapshot, encodeSnapshot, decodeSnapshot} from './snapshot.mjs';
+import {syncFailure} from './sync-worker.mjs';
 
 const HOST = 'root-words.oss-cn-zhangjiakou.aliyuncs.com';
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -58,8 +59,8 @@ async function bytes(response, limit = MAX_BYTES) {
   return Buffer.concat(chunks);
 }
 
-export function createProgressStore({directory, upstream, fetcher = fetch, clock = Date.now}) {
-  const root = resolvePath(directory); const locks = new Map();
+export function createProgressStore({directory = './data/progress', storage, upstream, fetcher = fetch, clock = Date.now}) {
+  const root = resolvePath(directory); const locks = new Map(); const synchronizations = new Map();
   function location(userId, bookId) { identity(userId, bookId); return join(root, hash(userId), hash(bookId)); }
   async function prepare(userId, bookId) {
     const dir = location(userId, bookId);
@@ -69,6 +70,7 @@ export function createProgressStore({directory, upstream, fetcher = fetch, clock
   }
   async function writeRecord(userId, bookId, record, name = 'record.json') {
     const value = checkedRecord(record, bookId);
+    if (storage && name === 'record.json') { await storage.save(userId, bookId, value); return value; }
     const dir = await prepare(userId, bookId); const target = join(dir, name);
     const temporary = join(dir, `.tmp-${randomBytes(16).toString('hex')}`);
     let file;
@@ -83,6 +85,11 @@ export function createProgressStore({directory, upstream, fetcher = fetch, clock
   }
   async function save(userId, bookId, record) { return writeRecord(userId, bookId, record); }
   async function load(userId, bookId) {
+    if (storage) {
+      identity(userId, bookId);
+      const record = await storage.load(userId, bookId);
+      return record ? checkedRecord(record, bookId) : {snapshot: emptySnapshot(bookId), lastAck: 0, dirty: false, revision: 0};
+    }
     const file = join(location(userId, bookId), 'record.json');
     try { return checkedRecord(JSON.parse(await readFile(file, 'utf8')), bookId); }
     catch (error) {
@@ -92,6 +99,8 @@ export function createProgressStore({directory, upstream, fetcher = fetch, clock
     }
   }
   async function withLock(userId, bookId, fn) {
+    identity(userId, bookId);
+    if (storage) return storage.withLock(userId, bookId, fn);
     const key = location(userId, bookId); const previous = locks.get(key) || Promise.resolve();
     let release; const current = new Promise(done => { release = done; }); locks.set(key, current);
     await previous;
@@ -137,29 +146,45 @@ export function createProgressStore({directory, upstream, fetcher = fetch, clock
     return request(`https://${HOST}/${key}`, {method, headers, ...(body ? {body} : {})});
   }
   async function download(cloud, session, bookId, sts) {
-    try { return decodeSnapshot(await bytes(await oss('GET', cloud.key, sts || await credentials())), bookId); }
+    try {
+      const zip = await bytes(await oss('GET', cloud.key, sts || await credentials()));
+      const snapshot = decodeSnapshot(zip, bookId);
+      await storage?.archive(session.user.id, bookId, zip, 'cloud');
+      return snapshot;
+    }
     catch (error) { if (error instanceof ApiError) throw error; throw new ApiError('云进度数据无效，未覆盖本地进度', 502); }
   }
   async function backup(userId, bookId, record, source) {
+    if (storage) return storage.backup(userId, bookId, checkedRecord(record, bookId), source);
     await writeRecord(userId, bookId, record, `backup-${source}-${clock()}-${randomBytes(8).toString('hex')}.json`);
   }
-  async function sync(session, bookId, record, {force = false, resolve = '', assertCurrent = () => {}} = {}) {
+  async function sync(session, bookId, record, {force = false, resolve = '', assertCurrent = () => {}, persistInitial = true, retainConflicts = Boolean(storage), commit = next => save(session.user.id, bookId, next)} = {}) {
     const userId = session?.user?.id;
     if (userId === undefined || userId === null) throw new ApiError('请先登录原账号', 401);
     identity(userId, bookId);
     if (!['', 'local', 'cloud'].includes(resolve)) throw new ApiError('请选择有效的冲突处理方式');
-    await save(userId, bookId, record);
+    if (persistInitial) await save(userId, bookId, record);
     const cloud = await metadata(session, bookId);
     assertCurrent();
     const stamp = cloud ? hash(`${cloud.key}:${time(cloud.lastAck)}`) : '';
     const newer = cloud ? time(cloud.lastAck) > time(record.lastAck) || (record.cloudStamp ? record.cloudStamp !== stamp : time(record.lastAck) > 0) : Boolean(record.cloudStamp);
-    if (newer && record.dirty && !resolve) throw new ApiError('云端与网页进度均已更新，请选择保留哪一份', 409);
+    if (newer && record.dirty && !resolve) {
+      if (retainConflicts) {
+        await backup(userId, bookId, record, 'local');
+        if (cloud) {
+          const snapshot = await download(cloud, session, bookId);
+          assertCurrent();
+          await backup(userId, bookId, {snapshot, lastAck: cloud.lastAck, dirty: false, revision: 0}, 'cloud');
+        }
+      }
+      throw new ApiError('云端与网页进度均已更新，请选择保留哪一份', 409);
+    }
     if (cloud && (resolve === 'cloud' || (newer && !record.dirty))) {
       const snapshot = await download(cloud, session, bookId);
       assertCurrent();
       if (record.dirty || resolve === 'cloud') await backup(userId, bookId, record, 'local');
       const next = {snapshot, lastAck: cloud.lastAck, dirty: false, revision: record.revision + 1, cloudStamp: stamp};
-      await save(userId, bookId, next); return next;
+      return commit(next, 'download');
     }
     if (resolve === 'cloud' && !cloud) throw new ApiError('云端尚无可恢复的学习进度', 409);
     if (!record.dirty && !force && resolve !== 'local') return record;
@@ -172,16 +197,81 @@ export function createProgressStore({directory, upstream, fetcher = fetch, clock
     if (key === cloud?.key) throw new ApiError('同步时间与当前云对象相同，请稍后重试', 409);
     const zip = encodeSnapshot(record.snapshot);
     if (zip.length > MAX_BYTES) throw new ApiError('学习进度数据过大', 413);
+    await storage?.archive(userId, bookId, zip, 'upload');
     const response = await oss('PUT', key, sts, zip); await response.body?.cancel();
     const latest = await metadata(session, bookId);
-    if (latest?.key !== cloud?.key || time(latest?.lastAck ?? 0) !== time(cloud?.lastAck ?? 0)) throw new ApiError('上传期间云进度已改变，请重新同步', 409);
+    if (latest?.key !== cloud?.key || time(latest?.lastAck ?? 0) !== time(cloud?.lastAck ?? 0)) {
+      if (retainConflicts) {
+        await backup(userId, bookId, record, 'local');
+        if (latest) {
+          const snapshot = await download(latest, session, bookId, sts); assertCurrent();
+          await backup(userId, bookId, {snapshot, lastAck: latest.lastAck, dirty: false, revision: 0}, 'cloud');
+        }
+      }
+      throw new ApiError('上传期间云进度已改变，请重新同步', 409);
+    }
     assertCurrent();
     const data = await api('/app/bookShelf/addBookData', {book_id: bookId, path: key, source: '1', version: 1}, session);
     assertCurrent();
     const lastAck = data?.lastSyncTime ?? data?.last_sync_time;
     if (!Number.isFinite(time(lastAck)) || time(lastAck) <= 0) throw new ApiError('原服务未返回有效的同步确认时间', 502);
     const next = {snapshot: record.snapshot, lastAck, dirty: false, revision: record.revision + 1, cloudStamp: hash(`${key}:${time(lastAck)}`)};
-    await save(userId, bookId, next); return next;
+    return commit(next, 'upload');
   }
-  return {load, save, sync, withLock};
+  const statuses = new Map();
+  async function syncStatus(userId, bookId) { identity(userId, bookId); return storage ? storage.syncStatus(userId, bookId) : statuses.get(`${hash(userId)}:${bookId}`) || null; }
+  async function setSyncStatus(userId, bookId, status) {
+    identity(userId, bookId);
+    if (storage) return storage.setSyncStatus(userId, bookId, status);
+    statuses.set(`${hash(userId)}:${bookId}`, status);
+  }
+  async function synchronize(session, bookId, {resolve = '', revision, force = false, background = false, intervalMs = 300000, assertCurrent = () => {}} = {}) {
+    const userId = session?.user?.id; identity(userId, bookId);
+    const key = `${hash(userId)}:${bookId}`; const previous = synchronizations.get(key) || Promise.resolve();
+    let release; const current = new Promise(done => { release = done; }); synchronizations.set(key, current);
+    await previous;
+    try {
+      const start = await withLock(userId, bookId, async () => {
+        assertCurrent();
+        const record = await load(userId, bookId); const status = await syncStatus(userId, bookId) || {};
+        assertCurrent();
+        if (resolve && revision !== record.revision) throw new ApiError('学习状态已更新，请重新选择进度', 409);
+        if (background && (['conflict', 'permission_required'].includes(status.state) || status.retryAt > clock())) return null;
+        await save(userId, bookId, record);
+        await setSyncStatus(userId, bookId, {...status, state: 'syncing', lastAttempt: clock()});
+        return {record, status};
+      });
+      if (!start) return null;
+      try {
+        await store.sync(session, bookId, start.record, {resolve, force, assertCurrent, persistInitial: false, retainConflicts: true, commit: async (next, direction) => {
+          const result = await withLock(userId, bookId, async () => {
+            assertCurrent(); const latest = await load(userId, bookId); assertCurrent();
+            const changed = latest.revision !== start.record.revision;
+            if (direction === 'download' && (changed || latest.dirty !== start.record.dirty)) {
+              await backup(userId, bookId, latest, 'local');
+              await backup(userId, bookId, next, 'cloud');
+              return {conflict: true};
+            }
+            // An upload only acknowledges its starting snapshot, never answers saved during HTTP.
+            return {record: await save(userId, bookId, direction === 'upload' ? {...latest, lastAck: next.lastAck, cloudStamp: next.cloudStamp, dirty: changed, revision: latest.revision + 1} : next)};
+          });
+          // Throw after COMMIT so both conflict snapshots survive.
+          if (result.conflict) throw new ApiError('下载期间网页进度已更新，两份进度已备份，请重新选择', 409);
+          return result.record;
+        }});
+        return await withLock(userId, bookId, async () => {
+          assertCurrent(); const latest = await load(userId, bookId); assertCurrent();
+          await setSyncStatus(userId, bookId, {state: latest.dirty ? 'pending' : 'synced', message: '', attempts: 0, lastAttempt: clock(), lastSuccess: clock(), retryAt: clock() + intervalMs});
+          return latest;
+        });
+      } catch (error) {
+        await withLock(userId, bookId, () => setSyncStatus(userId, bookId, syncFailure(error, start.status, clock())));
+        if (error.status === 401) session.syncPaused = true;
+        if (error.status === 409) error.syncConflict = true;
+        throw error;
+      }
+    } finally { release(); if (synchronizations.get(key) === current) synchronizations.delete(key); }
+  }
+  const store = {load, save, sync, synchronize, withLock, syncStatus, setSyncStatus, listBooks: userId => storage ? storage.listBooks(userId) : Promise.resolve([]), backend: storage ? 'postgres' : 'file'};
+  return store;
 }

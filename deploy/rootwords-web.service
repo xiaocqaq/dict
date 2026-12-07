@@ -1,7 +1,8 @@
 [Unit]
 Description=Rootwords web learning app
-After=network-online.target
+After=network-online.target postgresql.service
 Wants=network-online.target
+Requires=postgresql.service
 
 [Service]
 Type=simple
@@ -16,6 +17,7 @@ Environment=TRUST_LOOPBACK_PROXY=1
 StateDirectory=rootwords-web
 StateDirectoryMode=0700
 Environment=PROGRESS_DIR=/var/lib/rootwords-web
+Environment=DATABASE_URL=postgresql:///rootwords_web?host=/var/run/postgresql&port=54321&user=rootwords-web
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

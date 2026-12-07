@@ -9,13 +9,15 @@ const key = Buffer.from('e2449d624676514953c9d6cebe0e9e0c');
 const iv = Buffer.from('e2449d6246765149');
 const books = new Map();
 
-export async function loadBookWords(bookId, session, upstream, fetcher = fetch) {
+async function authorizeBook(bookId, session, upstream) {
   const result = await upstream('/app/book/getFileUrl', {book_id: bookId}, session);
   const info = result?.data;
   if (Number(result?.status) !== 200 || !info || typeof info.url !== 'string' || typeof info.md5 !== 'string') throw new ApiError(result?.msg || '原服务没有授权下载这本词书', Number(result?.status) === 1001 ? 401 : 403);
   if (!/^[a-f0-9]{32}$/i.test(info.md5)) throw new ApiError('词书校验码无效', 502);
-  const cacheKey = `${bookId}:${info.md5.toLowerCase()}`;
-  if (books.has(cacheKey)) return books.get(cacheKey);
+  return {url: info.url, md5: info.md5.toLowerCase()};
+}
+
+async function downloadBook(info, fetcher) {
   let url;
   try { url = new URL(info.url); } catch { throw new ApiError('原服务返回了无效词书地址', 502); }
   if (url.protocol !== 'https:' || url.hostname !== 'static.cigendanci.cn' || !url.pathname.startsWith('/wordbooks/')) throw new ApiError('原服务返回了不安全的词书地址', 502);
@@ -43,12 +45,68 @@ export async function loadBookWords(bookId, session, upstream, fetcher = fetch) 
       if (!columns.has('word_id') || !columns.has('word')) throw new Error('invalid word table');
       const words = db.prepare('select word_id, word, soundmark, full_meaning, classification_1, classification_2, etymology, etymology_trans, rootvariant, key_meaning from word order by rowid').all();
       if (!words.length || words.length > 100000) throw new Error('invalid word count');
-      while (books.size >= 4) books.delete(books.keys().next().value);
-      books.set(cacheKey, words); return words;
+      return words;
     } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError('词书数据库无法读取', 502); }
     finally { db?.close(); await rm(dir, {recursive: true, force: true}); }
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw new ApiError(error.name === 'TimeoutError' ? '词书下载超时，请稍后重试' : '无法下载或解密词书', 502);
   }
+}
+
+export async function loadBookWords(bookId, session, upstream, fetcher = fetch) {
+  const info = await authorizeBook(bookId, session, upstream);
+  const cacheKey = JSON.stringify([bookId, info.md5]);
+  if (books.has(cacheKey)) return books.get(cacheKey);
+  const words = await downloadBook(info, fetcher);
+  while (books.size >= 4) books.delete(books.keys().next().value);
+  books.set(cacheKey, words);
+  return words;
+}
+
+async function singleFlight(requests, cacheKey, limit, work) {
+  if (requests.has(cacheKey)) return requests.get(cacheKey);
+  if (requests.size >= limit) throw new ApiError('词书服务繁忙，请稍后重试', 503);
+  const pending = Promise.resolve().then(work);
+  requests.set(cacheKey, pending);
+  try { return await pending; }
+  finally { requests.delete(cacheKey); }
+}
+
+export function createBookLoader({storage, fetcher = fetch, clock = Date.now, authorizationTtl = 300000}) {
+  if (!storage || typeof storage.getBook !== 'function' || typeof storage.putBook !== 'function') throw new TypeError('Book storage is required');
+  if (!Number.isFinite(authorizationTtl) || authorizationTtl < 0) throw new TypeError('Invalid book authorization TTL');
+  const ttl = Math.min(authorizationTtl, 300000);
+  const authorizations = new Map(); const authorizing = new Map(); const loading = new Map();
+  return async function(bookId, session, upstream) {
+    if (!session?.user?.id || typeof session.user.token !== 'string' || !session.user.token) throw new ApiError('请先登录原账号', 401);
+    const authKey = createHash('sha256').update(JSON.stringify([String(session.user.id), session.user.token, String(bookId)])).digest('hex');
+    const now = clock();
+    for (const [key, entry] of authorizations) if (now >= entry.expiresAt) authorizations.delete(key);
+    try {
+      let info = authorizations.get(authKey)?.info;
+      if (!info) {
+        info = await singleFlight(authorizing, authKey, 128, async () => {
+          const expiresAt = clock() + ttl;
+          const authorized = await authorizeBook(bookId, session, upstream);
+          if (clock() < expiresAt) {
+            while (authorizations.size >= 512) authorizations.delete(authorizations.keys().next().value);
+            authorizations.set(authKey, {info: authorized, expiresAt});
+          }
+          return authorized;
+        });
+      }
+      // Authorize each account before sharing persisted words or a download.
+      return await singleFlight(loading, JSON.stringify([bookId, info.md5]), 8, async () => {
+        const cached = await storage.getBook(bookId, info.md5);
+        if (cached) return cached;
+        const words = await downloadBook(info, fetcher);
+        await storage.putBook(bookId, info.md5, words);
+        return words;
+      });
+    } catch (error) {
+      authorizations.delete(authKey);
+      throw error;
+    }
+  };
 }

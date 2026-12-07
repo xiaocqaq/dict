@@ -5,7 +5,9 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { ApiError, routes, callUpstream, validateParams, publicUser } from './api.mjs';
-import {loadBookWords} from './book.mjs';
+import {loadBookWords, createBookLoader} from './book.mjs';
+import {createSyncWorker} from './sync-worker.mjs';
+import {createDictionaryCache} from './dictionary.mjs';
 import {createProgressStore} from './progress.mjs';
 import {getLearningState, nextTask, answerTask, updatePlan} from './learning.mjs';
 
@@ -26,8 +28,9 @@ async function readJson(req) {
   return value;
 }
 
-export function createApp({upstream = callUpstream, publicOrigin = process.env.PUBLIC_ORIGIN || '', clock = Date.now, trustProxy = process.env.TRUST_LOOPBACK_PROXY === '1', bookLoader = loadBookWords, progressDirectory = process.env.PROGRESS_DIR || './data/progress', progressStore = createProgressStore({directory: progressDirectory, upstream, clock})} = {}) {
+export function createApp({upstream = callUpstream, publicOrigin = process.env.PUBLIC_ORIGIN || '', clock = Date.now, trustProxy = process.env.TRUST_LOOPBACK_PROXY === '1', bookLoader = loadBookWords, progressDirectory = process.env.PROGRESS_DIR || './data/progress', progressStore = createProgressStore({directory: progressDirectory, upstream, clock}), backgroundSync = false, dictionaryCall} = {}) {
   const sessions = new Map(); const rates = new Map();
+  const worker = createSyncWorker({store: progressStore, getSessions: () => sessions.values(), clock, onError: () => console.error('后台同步任务暂时不可用，本地进度保留')});
   function clientIp(req) {
     const peer = req.socket.remoteAddress || 'local';
     const forwarded = req.headers['x-real-ip'];
@@ -113,7 +116,7 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         if (Number(result.status) !== 200) return send(res, 400, {msg: result.msg || '登录失败', status: result.status});
         const user = result.data;
         if (!user || !user.id || typeof user.token !== 'string' || !user.token) throw new ApiError('原服务未返回有效的登录凭据', 502);
-        s.user = user; rotate(s, res);
+        s.user = user; s.syncPaused = false; rotate(s, res);
         return send(res, 200, {user: publicUser(user)});
       }
       if (url.pathname === '/api/sms') {
@@ -137,7 +140,11 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         if (typeof body.name !== 'string') throw new ApiError('缺少接口名称');
         const params = validateParams(body.name, body.params);
         if (['myBooks', 'homeBooks', 'userInfo', 'addUserBook', 'delUserBook', 'setBookStatus', 'userBookData', 'getBookCloudData', 'bookFileUrl'].includes(body.name) && !s.user) throw new ApiError('请先登录原账号', 401);
-        const result = await upstream(routes[body.name][0], params, {...s});
+        if (dictionaryCall && (params.book_id || params.bookId) && ['wordDetails', 'sentences', 'sentenceCount'].includes(body.name)) {
+          if (!s.user) throw new ApiError('请先登录原账号', 401);
+          await bookLoader(String(params.book_id || params.bookId), {...s}, upstream); ensureCurrent();
+        }
+        const result = await (dictionaryCall ? dictionaryCall(body.name, params, {...s}) : upstream(routes[body.name][0], params, {...s}));
         ensureCurrent();
         if (Number(result.status) === 1001) { s.user = null; rotate(s, res); return send(res, 401, {status: 1001, msg: result.msg || '登录已过期，请重新登录'}); }
         if (body.name === 'userInfo' && result.data) result.data = publicUser(result.data);
@@ -157,14 +164,20 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         if (!['state', 'next', 'answer', 'plan', 'sync'].includes(body.action)) throw new ApiError('未知学习操作');
         const auth = {...s}; const userId = auth.user.id;
         const words = await bookLoader(bookId, auth, upstream); ensureCurrent();
+        if (body.action === 'sync') {
+          try {
+            await progressStore.synchronize(auth, bookId, {resolve: body.resolve || '', revision: body.revision, assertCurrent: ensureCurrent});
+            s.syncPaused = false;
+          } catch (error) {
+            if (error.status === 401 && s.id === requestSessionId && s.user === auth.user) s.syncPaused = true;
+            if (error.syncConflict) { ensureCurrent(); return send(res, 409, {conflict: true, msg: error.message}); }
+            throw error;
+          }
+        }
         const result = await progressStore.withLock(userId, bookId, async () => {
           ensureCurrent();
           let record = await progressStore.load(userId, bookId); ensureCurrent();
-          if (body.action === 'sync') {
-            if (body.resolve && body.revision !== record.revision) throw new ApiError('学习状态已更新，请重新选择进度', 409);
-            try { record = await progressStore.sync(auth, bookId, record, {resolve: body.resolve || '', assertCurrent: ensureCurrent}); }
-            catch (error) { if (error.status === 409) return {conflict: true, msg: error.message}; throw error; }
-          } else {
+          if (body.action !== 'sync') {
             if (body.action !== 'state' && body.revision !== record.revision) throw new ApiError('学习状态已更新，请刷新后继续', 409);
             const snapshot = record.snapshot;
             try {
@@ -185,7 +198,11 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
             else if (body.action !== 'state') throw new ApiError('未知学习操作');
             } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(error.message, /过期|已改变/.test(error.message) ? 409 : 400); }
             ensureCurrent();
-            if (body.action !== 'state') record = await progressStore.save(userId, bookId, {...record, dirty: true, revision: record.revision + 1});
+            if (body.action !== 'state') {
+              record = await progressStore.save(userId, bookId, {...record, dirty: true, revision: record.revision + 1});
+              const previous = await progressStore.syncStatus(userId, bookId);
+              if (!['conflict', 'auth_required', 'permission_required'].includes(previous?.state)) await progressStore.setSyncStatus(userId, bookId, {...previous, state: 'pending', message: '', retryAt: previous?.retryAt || clock() + 300000});
+            }
           }
           ensureCurrent();
           const learning = getLearningState(record.snapshot, words, clock());
@@ -194,9 +211,9 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
             learning.choices = [learning.current.word, ...words.slice(Math.max(0, index - 3), index).concat(words.slice(index + 1, index + 4))].filter(Boolean).slice(0, 4).map(word => ({wordId: word.word_id, word: word.word, meaning: word.full_meaning}));
             for (let i = learning.choices.length - 1; i > 0; i--) { const j = randomInt(i + 1); [learning.choices[i], learning.choices[j]] = [learning.choices[j], learning.choices[i]]; }
           }
-          return {learning, revision: record.revision, dirty: record.dirty, lastAck: record.lastAck};
+          return {learning, revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, backgroundSync};
         });
-        ensureCurrent(); return send(res, result.conflict ? 409 : 200, result);
+        ensureCurrent(); return send(res, 200, result);
       }
       throw new ApiError('接口不存在', 404);
     } catch (error) {
@@ -206,10 +223,27 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
     }
   });
   server.requestTimeout = 30000; server.headersTimeout = 10000;
+  server.syncWorker = worker;
+  if (backgroundSync) server.once('listening', () => worker.start());
+  server.once('close', () => { void worker.stop(); });
   return server;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 3210); const host = process.env.HOST || '127.0.0.1';
-  createApp().listen(port, host, () => console.log(`词根单词网页版：http://${host}:${port}`));
+  if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL) throw new Error('生产环境必须配置DATABASE_URL，不能回退文件存储');
+  const {createPostgresStorage} = await import('./postgres.mjs');
+  const storage = process.env.DATABASE_URL ? await createPostgresStorage({}) : null;
+  if (storage) { const result = await storage.importLegacy(process.env.PROGRESS_DIR || './data/progress'); console.log(`PG进度迁移完成：${result.records}份进度，${result.backups}份备份`); }
+  const progressStore = createProgressStore({storage, directory: process.env.PROGRESS_DIR, upstream: callUpstream});
+  const app = createApp({progressStore, bookLoader: storage ? createBookLoader({storage}) : loadBookWords, backgroundSync: Boolean(storage), dictionaryCall: storage ? createDictionaryCache({storage, upstream: callUpstream}) : undefined});
+  app.listen(port, host, () => console.log(`词根单词网页版：http://${host}:${port}`));
+  let stopping = false;
+  const shutdown = async () => {
+    if (stopping) return; stopping = true;
+    await new Promise(done => app.close(done));
+    await app.syncWorker.stop();
+    await storage?.close();
+  };
+  process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
 }
