@@ -111,7 +111,8 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
       if (url.pathname === '/api/sms') {
         if (typeof body.phone !== 'string' || !/^1[0-9]{10}$/.test(body.phone)) throw new ApiError('请输入有效的 11 位手机号');
         limit(`sms-phone:${body.phone}`, 1, 60000); limit(`sms-ip:${ip}`, 5, 3600000);
-        const result = await upstream('/app/login/sendSms', {phone: body.phone}, {...s, user: null});
+        // CodeLoginActivity.sendSMS uses h2/j.a(phone, 'login'), not legacy h2/e.l.
+        const result = await upstream('/app/sms/send', {phone: body.phone, action: 'login'}, {...s, user: null});
         return send(res, Number(result.status) === 200 ? 200 : 400, result);
       }
       if (url.pathname === '/api/logout') {

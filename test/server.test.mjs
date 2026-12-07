@@ -65,6 +65,15 @@ test('code login routes correctly and status1001 expires session',async t=>{
   assert.equal((await h.request('/api/call',{name:'myBooks',params:{}})).response.status,401);
   assert.equal((await h.request('/api/session')).body.user,null);
 });
+test('SMS uses the active APK login flow and preserves upstream errors',async t=>{
+  const calls=[];let accepted=true;
+  const h=await harness(t,async(path,params)=>{calls.push({path,params});return path==='/app/sms/send'&&params.action==='login'?{status:accepted?200:500,msg:accepted?'ok':'短信服务暂不可用',data:null}:{status:500,msg:'发送失败'};});
+  const sent=await h.request('/api/sms',{phone:'13800000000'});
+  assert.equal(sent.response.status,200);
+  assert.deepEqual(calls[0],{path:'/app/sms/send',params:{phone:'13800000000',action:'login'}});
+  accepted=false;const failed=await h.request('/api/sms',{phone:'13900000000'});
+  assert.equal(failed.response.status,400);assert.equal(failed.body.msg,'短信服务暂不可用');
+});
 test('CSRF, login validation, unauthorized access and SMS throttling',async t=>{
   let calls=0;const h=await harness(t,async()=>{calls++;return {status:200,data:null};});
   assert.equal((await h.request('/api/call',{name:'searchWord',params:{}},{origin:'https://evil.example'})).response.status,403);
