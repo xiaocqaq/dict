@@ -1,0 +1,8 @@
+.tools/
+analysis/
+artifacts/
+deliverables/
+node_modules/
+.env
+.env.*
+*.log

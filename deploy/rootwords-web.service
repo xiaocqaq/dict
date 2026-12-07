@@ -1,0 +1,26 @@
+[Unit]
+Description=Rootwords web learning app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/rootwords-web
+ExecStart=/usr/bin/node /opt/rootwords-web/server.mjs
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3210
+Environment=PUBLIC_ORIGIN=https://dict.mxiao.top
+Environment=TRUST_LOOPBACK_PROXY=1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=256M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target
