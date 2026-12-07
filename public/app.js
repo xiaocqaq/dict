@@ -208,10 +208,57 @@ function renderDaily() {
     for(const [label,value] of [['核心词义',word.key_meaning],['词根',word.rootvariant],['词源',word.etymology_trans],['词源原文',word.etymology],['词汇分类',[word.classification_1,word.classification_2].filter(Boolean).join(' · ')]]) {
       if(!text(value))continue;const section=node('section','reference-section');section.append(node('h4','',label),node('p','',text(value)));extra.append(section);
     }
-    if(extra.children.length===1)extra.append(node('p','muted','此词书未附词根词源解析，可打开完整词条查看构词与例句。'));
     layout.append(extra);
+    const full = node('div','study-full'); layout.append(full);
+    loadStudyDetails(full, word, state.dailyBook.id, card, extra);
   }
-  const details = node('div','daily-card-actions study-details'); details.append(button('查看详解 · 词根与构词',() => openWord({...word,book_id:state.dailyBook.id}),'small-link')); (layout.classList.contains('has-reference')?extra:card).append(details); dailyControls();
+  dailyControls();
+}
+const studyDetailCache = new Map();
+function studyData(name, params) {
+  const key=JSON.stringify([state.user?.id,name,params]);
+  if(!studyDetailCache.has(key)){
+    const result=call(name,params).catch(error=>{studyDetailCache.delete(key);throw error;});
+    studyDetailCache.set(key,result);if(studyDetailCache.size>100)studyDetailCache.delete(studyDetailCache.keys().next().value);
+  }
+  return studyDetailCache.get(key);
+}
+function loadStudyDetails(parent, word, bookId, question, reference) {
+  const identity=dailyIdentity(); const wordId=state.daily.learning.current.wordId;
+  const current=()=>parent.isConnected&&dailyIdentity()===identity&&state.daily?.learning.current?.wordId===wordId&&state.dailyRevealed;
+  function section(title, load, target = parent) {
+    const box=node('section','study-full-section');const body=node('div','inline-body');box.append(node('h3','',title),body);target.append(box);
+    const run=async()=>{loading(body,'正在加载…');try{await load(body);if(current()){settled(body);if(!body.childNodes.length)body.append(node('p','muted','原服务暂无此项内容。'));}}catch(error){if(current()){settled(body);body.replaceChildren(node('p','inline-error',error.message),button('重试此项',run,'small-link'));}}};run();return body;
+  }
+  section('完整释义与词形',async body=>{
+    const data=await studyData('wordDetails',{word:word.word,book_id:bookId});if(!current())return;body.replaceChildren();
+    const meanings=rows(data?.meanings);if(meanings.length)for(const m of meanings){const p=node('p','inline-meaning');p.append(node('strong','',text(m.type)+' '),node('span','',Array.isArray(m.trs)?m.trs.map(text).join('；'):text(m.trs)));body.append(p);}else if(text(field(data,'full_meaning','fullMeaning')))body.append(node('p','inline-meaning',text(field(data,'full_meaning','fullMeaning'))));
+    const forms=[['plural_form','pluralForm','复数'],['thirdpersonsingular','thirdPersonSingular','第三人称单数'],['present_participle','presentParticiple','现在分词'],['past_tense','pastTense','过去式'],['past_participle','pastParticiple','过去分词'],['comparative_degree','comparativeDegree','比较级'],['superlative_degree','superlativeDegree','最高级']];
+    const list=node('dl','word-forms');for(const [a,b,label] of forms){const value=text(field(data,a,b));if(value)list.append(node('dt','',label),node('dd','',value));}if(list.childNodes.length)body.append(list);
+    if(meanings.length||text(field(data,'full_meaning','fullMeaning')))question.querySelector('.daily-meaning')?.remove();
+    const actions=question.querySelector('.answer-actions');if(actions)question.append(actions);
+  }, question);
+  section('同源词与派生词',async body=>{
+    const roots=await studyData('wordRoots',{word:word.word});if(!current())return;body.replaceChildren();
+    const entries=rows(roots).filter(root=>text(field(root,'derived_word_root','derivedWordRoot')));
+    if(!entries.length&&word.etymology)entries.push({pie_etymology:word.etymology,derived_word_root:''});
+    await Promise.all(entries.map(async root=>{
+      const group=node('div','related-group');const list=node('div');const pages=node('div','pagination');const name=text(field(root,'derived_word_root','derivedWordRoot'));group.append(node('h4','',name||text(word.etymology)),list,pages);body.append(group);
+      const load=async page=>{loading(list,'正在加载相关词…');try{const data=await studyData('treeWords',{target:bookId,pie_etymology:text(field(root,'pie_etymology','pieEtymology','pie'))||text(word.etymology),derived_word_root:name,size:20,page,offset:(page-1)*20});if(!current())return;settled(list);list.replaceChildren();const items=rows(data);for(const item of items){const p=node('p','related-word');p.append(node('strong','',text(item.word)),node('span','',text(field(item,'trs','full_meaning','fullMeaning','meaning'))));list.append(p);}if(!items.length)list.append(node('p','muted','原服务暂无相关词。'));pager(pages,page,hasMore(data,items,20),load);}catch(error){if(current()){settled(list);list.replaceChildren(node('p','inline-error',error.message),button('重试',()=>load(page),'small-link'));}}};await load(1);
+    }));
+  });
+  section('词根与词源详解',async body=>{
+    const data=await studyData('wordRoots',{word:word.word});if(!current())return;body.replaceChildren();
+    for(const value of [field(data,'explaination','explanation'),data?.structure])if(text(value))body.append(node('p','',text(value)));
+    for(const root of rows(data)){const name=text(field(root,'derived_word_root','derivedWordRoot'));const meaning=text(field(root,'meaning','word_root_explain','wordRootExplain'));if(name||meaning)body.append(node('p','',`${name} ${meaning}`));}
+  }, reference);
+  section('构词解析',async body=>{
+    const data=await studyData('wordStructure',{word:word.word});if(!current())return;body.replaceChildren();
+    for(const part of Array.isArray(data)?data:data?[data]:[])for(const key of ['structure','derive','explanation'])if(text(part[key]))body.append(node('p','',text(part[key])));
+  }, reference);
+  section('例句与语境',async body=>{
+    const load=async page=>{loading(body,'正在加载例句…');try{const data=await studyData('sentences',{key:word.word,type:'all',bookId,page,pageSize:10});if(!current())return;settled(body);body.replaceChildren();const items=rows(data);for(const item of items){const box=node('div','sentence');box.append(node('p','',text(item.sentence)),node('p','muted',text(item.translation)));if(item.level||item.location)box.append(node('small','',[text(item.level),text(item.location)].filter(Boolean).join(' · ')));body.append(box);}if(!items.length)body.append(node('p','muted','原服务暂无例句。'));const pages=node('div','pagination');body.append(pages);pager(pages,page,hasMore(data,items,10),load);}catch(error){if(current()){settled(body);body.replaceChildren(node('p','inline-error',error.message),button('重试此项',()=>load(page),'small-link'));}}};await load(1);
+  });
 }
 async function answerDaily(known, extra = {}) {
   const current = state.daily?.learning?.current; if (!current || state.dailyBusy || state.dailyConflict) return;
@@ -219,7 +266,7 @@ async function answerDaily(known, extra = {}) {
   if (await dailyAction('answer',{wordId:current.wordId,type:current.type,...(current.type==='RECOLLECT'?{known}:{}),...extra})) { if (identity === dailyIdentity()) toast('回答已保存到服务器，待同步手机/云端。'); }
 }
 function openDailyShelf() { state.bookSource = 'shelf'; $$('[data-book-source]').forEach(b => {const active=b.dataset.bookSource==='shelf';b.classList.toggle('selected',active);b.setAttribute('aria-pressed',String(active));}); setView('books'); }
-function syncAccount() { ++state.bookSeq; state.review=[]; resetDaily(); $('#account-label').textContent=state.user?.nickname|| (state.user?'我的账号':'登录账号'); const scope=state.user?`${state.user.nickname||'当前账号'}的生词与复习记录仅保存在此浏览器，不会云同步。`:'游客的生词与复习记录仅保存在此浏览器；登录后使用独立的账号收藏。';$$('.local-scope').forEach(el=>{el.textContent=scope;});loadSaved();if(state.view==='saved')renderSaved();if(state.view==='review')startReview();if(state.view==='books')loadBooks(); }
+function syncAccount() { ++state.bookSeq; studyDetailCache.clear(); state.review=[]; resetDaily(); $('#account-label').textContent=state.user?.nickname|| (state.user?'我的账号':'登录账号'); const scope=state.user?`${state.user.nickname||'当前账号'}的生词与复习记录仅保存在此浏览器，不会云同步。`:'游客的生词与复习记录仅保存在此浏览器；登录后使用独立的账号收藏。';$$('.local-scope').forEach(el=>{el.textContent=scope;});loadSaved();if(state.view==='saved')renderSaved();if(state.view==='review')startReview();if(state.view==='books')loadBooks(); }
 function openAccount() { $('#login-error').textContent='';const form=$('#login-form');const info=$('#account-info');form.hidden=!!state.user;info.hidden=!state.user;info.replaceChildren();if(state.user){$('#login-title').textContent=state.user.nickname||'我的账号';const details=node('div','account-details');details.append(node('p','',state.user.userPhone?`手机号 · ${state.user.userPhone}`:'已登录原应用账号'),node('span','membership',state.user.membershipStatus||(Number(state.user.memberLevel)>0?'会员账号':'普通账号')),node('p','muted','会员可用内容由原服务判断。此浏览器中的收藏按账号独立保存。'));details.append(button('退出登录',logout));info.append(details);}else $('#login-title').textContent='欢迎回到词根单词';if(!$('#login-dialog').open)$('#login-dialog').showModal(); }
 async function logout(event) { const b=event.currentTarget;b.disabled=true;try{await request('./api/logout',{});state.user=null;state.detailSeq++;$('#detail-dialog').close();$('#login-dialog').close();syncAccount();toast('已退出登录，当前为游客收藏。');}catch(error){toast(error.message);}finally{b.disabled=false;} }
 function setLoginMode(mode) { state.loginMode=mode;$$('[data-login-mode]').forEach(b=>{const active=b.dataset.loginMode===mode;b.classList.toggle('selected',active);b.setAttribute('aria-pressed',String(active));});$('#password-field').hidden=mode!=='password';$('#code-field').hidden=mode!=='code';$('#login-password').disabled=mode!=='password';$('#login-password').required=mode==='password';$('#login-code').disabled=mode!=='code';$('#login-code').required=mode==='code';$('#login-error').textContent=''; }
