@@ -13,6 +13,9 @@ Environment=HOST=127.0.0.1
 Environment=PORT=3210
 Environment=PUBLIC_ORIGIN=https://dict.mxiao.top
 Environment=TRUST_LOOPBACK_PROXY=1
+StateDirectory=rootwords-web
+StateDirectoryMode=0700
+Environment=PROGRESS_DIR=/var/lib/rootwords-web
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

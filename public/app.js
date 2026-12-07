@@ -1,7 +1,7 @@
 'use strict';
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const state = { user: null, sessionReady: false, view: 'search', kind: 'word', query: '', page: 1, searchSeq: 0, detailSeq: 0, bookSeq: 0, categorySeq: 0, bookSource: 'catalog', bookPage: 1, book: null, loginMode: 'password', saved: [], review: [], reviewIndex: 0, reviewed: 0, revealed: false };
+const state = { user: null, sessionReady: false, view: 'search', kind: 'word', query: '', page: 1, searchSeq: 0, detailSeq: 0, bookSeq: 0, categorySeq: 0, bookSource: 'catalog', bookPage: 1, book: null, loginMode: 'password', saved: [], review: [], reviewIndex: 0, reviewed: 0, revealed: false, daily: null, dailyBusy: false, dailySeq: 0, dailyMode: 'new', dailyTimer: null };
 const PAGE_SIZE = 20;
 const node = (tag, className, text) => { const n = document.createElement(tag); if (className) n.className = className; if (text !== undefined) n.textContent = String(text ?? ''); return n; };
 const text = value => typeof value === 'string' || typeof value === 'number' ? String(value) : '';
@@ -13,13 +13,14 @@ function loading(el, label = '正在连接词典…') { el.replaceChildren(node(
 function settled(el) { el.removeAttribute('aria-busy'); }
 function empty(el, title, hint, action) { settled(el); const box = node('div', 'empty-state'); box.append(node('span', 'empty-icon', '✳'), node('strong', '', title), node('p', '', hint)); if (action) box.append(button(action.label, action.run, 'primary')); el.replaceChildren(box); }
 function showError(el, error, retry) { empty(el, error.login ? '登录后继续探索' : '暂时无法载入', error.message || '服务暂时不可用，请稍后重试。', error.login ? {label:'登录账号',run:openAccount} : retry ? {label:'重试',run:retry} : null); $('.empty-state', el)?.classList.add('error-state'); }
-async function request(path, body) {
-  const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 25000);
+async function request(path, body, timeout = 25000) {
+  const userId = state.user?.id;
+  const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const response = await fetch(path, {method:body === undefined ? 'GET' : 'POST', credentials:'same-origin', headers:body === undefined ? {} : {'Content-Type':'application/json'}, body:body === undefined ? undefined : JSON.stringify(body), signal:controller.signal});
     let result; try { result = await response.json(); } catch { throw new Error('服务返回了无法识别的响应，请稍后重试。'); }
     const code = Number(result.status ?? response.status);
-    if (!response.ok || (result.status !== undefined && code !== 200)) { const error = new Error(text(result.msg || result.error || result.message) || `请求失败（${response.status}）`); error.login = response.status === 401 || code === 401 || code === 1001; if (error.login && state.user) { state.user = null; ++state.detailSeq; ++state.bookSeq; $('#detail-dialog').close(); syncAccount(); toast('登录状态已失效，请重新登录。已切换至游客收藏。'); } throw error; }
+    if (!response.ok || (result.status !== undefined && code !== 200)) { const error = new Error(text(result.msg || result.error?.message || result.error || result.message) || `请求失败（${response.status}）`); error.status = response.ok ? code : response.status; error.conflict = result.conflict === true || result.error?.conflict === true; error.login = response.status === 401 || code === 401 || code === 1001; if (error.login && state.user && state.user.id === userId) { state.user = null; ++state.detailSeq; ++state.bookSeq; $('#detail-dialog').close(); syncAccount(); toast('登录状态已失效，请重新登录。已切换至游客收藏。'); } throw error; }
     return result;
   } catch (error) { if (error.name === 'AbortError') throw new Error('请求超时，请检查网络后重试。'); if (error instanceof TypeError) throw new Error('无法连接服务器，请检查网络后重试。'); throw error; } finally { clearTimeout(timer); }
 }
@@ -27,12 +28,12 @@ async function call(name, params = {}) { const result = await request('./api/cal
 function pager(el, page, hasNext, go) { el.replaceChildren(); if (page === 1 && !hasNext) return; const prev = button('上一页', () => go(page - 1)); prev.disabled = page <= 1; const next = button('下一页', () => go(page + 1)); next.disabled = !hasNext; el.append(prev,node('span','',`第 ${page} 页`),next); }
 function hasMore(data, list, size) { const explicit = field(data, 'has_next', 'hasNext'); return typeof explicit === 'boolean' ? explicit : list.length === size; }
 function setView(view) {
-  if (!['search','books','saved','review'].includes(view)) view = 'search'; state.view = view;
+  if (!['search','books','saved','review','daily'].includes(view)) view = 'search'; state.view = view;
   $$('.view').forEach(el => { el.hidden = el.id !== `view-${view}`; });
   $$('[data-view]').forEach(el => { const active = el.dataset.view === view; el.classList.toggle('active',active); if(active) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current'); });
-  $('#current-view').textContent = {search:'探索单词',books:'词书目录',saved:'我的生词',review:'翻卡复习'}[view];
+  $('#current-view').textContent = {search:'探索单词',books:'词书目录',saved:'我的生词',review:'翻卡复习',daily:'每日学习'}[view];
   if (location.hash !== `#${view}`) history.replaceState(null,'',`#${view}`);
-  if (view === 'books') loadBooks(); if (view === 'saved') renderSaved(); if (view === 'review') startReview();
+  if (view === 'books') loadBooks(); if (view === 'saved') renderSaved(); if (view === 'review') startReview(); if(view==='daily') loadDaily();
 }
 function setKind(kind) { state.kind = kind; $$('[data-search-kind]').forEach(b => { const active = b.dataset.searchKind === kind; b.classList.toggle('selected',active); b.setAttribute('aria-pressed', String(active)); }); const label = {word:'单词',root:'词根',pie:'词源'}[kind]; $('#search-input').placeholder = `输入${label}，发现它的来处…`; $('label[for=search-input]').textContent = `输入要查找的${label}`; }
 async function search(page = 1) {
@@ -60,7 +61,7 @@ function detailStart(title) { const seq = ++state.detailSeq; const content = $('
 function detailCurrent(seq) { return seq === state.detailSeq && $('#detail-dialog').open; }
 function addDetailSection(parent,title,load,open=false) { const section = node('details','detail-section'); const summary = node('summary','',title); const body = node('div','detail-body'); section.append(summary,body); parent.append(section); let loaded=false; section.addEventListener('toggle',() => { if (section.open && !loaded) {loaded=true;load(body,() => {loaded=false;section.open=false;section.open=true;});} }); section.open=open; return section; }
 async function openWord(item) {
-  const word = text(item.word); if (!word) return; const {seq,content} = detailStart(word); const body = node('div'); content.append(body); loading(body,'正在查阅词条…'); const bookId = state.book?.id || '';
+  const word = text(item.word); if (!word) return; const {seq,content} = detailStart(word); const body = node('div'); content.append(body); loading(body,'正在查阅词条…'); const bookId = item.book_id || state.book?.id || '';
   try { const data = await call('wordDetails',{word,book_id:bookId}); if(!detailCurrent(seq)) return; settled(body); body.replaceChildren(); if (!data || typeof data !== 'object') {empty(body,'暂无词条释义','原服务没有返回这个单词的详情。');return;} const full = text(field(data,'full_meaning','fullMeaning')) || rows(data.meanings).map(m => `${text(m.type)} ${Array.isArray(m.trs)?m.trs.join('；'):text(m.trs)}`).join('\n'); const entry = {...item,...data,word,trs:full || text(item.trs)}; body.append(node('p','phonetics',[data.uk&&`英 ${data.uk}`,data.us&&`美 ${data.us}`].filter(Boolean).join('  '))); const actions=node('div','detail-actions'); actions.append(saveButton(entry),button('美音 ▷',e => playVoice(word,1,e.currentTarget)),button('英音 ▷',e => playVoice(word,2,e.currentTarget))); body.append(actions);
     addDetailSection(body,'词义与词形',el => { const meanings=rows(data.meanings); if(meanings.length) meanings.forEach(m => {const p=node('p');p.append(node('span','meaning-type',`${text(m.type)} `),node('span','',Array.isArray(m.trs)?m.trs.map(text).join('；'):text(m.trs)));el.append(p);}); else el.append(node('p','',full || '暂无完整释义')); const forms=[['plural_form','pluralForm','复数'],['thirdpersonsingular','thirdPersonSingular','第三人称单数'],['present_participle','presentParticiple','现在分词'],['past_tense','pastTense','过去式'],['past_participle','pastParticiple','过去分词'],['comparative_degree','comparativeDegree','比较级'],['superlative_degree','superlativeDegree','最高级']]; for(const [a,b,label] of forms){const v=field(data,a,b);if(v) el.append(node('p','muted',`${label} · ${text(v)}`));}},true);
     addDetailSection(body,'词根与词源',async (el,retry) => {loading(el);try{const roots=await call('wordRoots',{word});if(!detailCurrent(seq))return;settled(el);el.replaceChildren();const explanation=text(field(roots,'explaination','explanation')); if(explanation)el.append(node('p','',explanation));if(roots?.structure)el.append(node('p','',text(roots.structure)));rows(roots).forEach(root=>{const name=text(field(root,'derived_word_root','derivedWordRoot'));const pie=text(field(root,'pie_etymology','pieEtymology'));el.append(button(name,()=>openRoot({derived_word_root:name,pie,word_root_explain:root.meaning},'root'),'root-chip'),node('p','muted',text(root.meaning)));});if(!el.childNodes.length)empty(el,'暂无词根资料','原服务尚未提供这个词的词根。');}catch(error){if(detailCurrent(seq))showError(el,error,retry);}});
@@ -81,11 +82,117 @@ async function changePrimary() { const seq=++state.categorySeq;const id=$('#prim
 async function loadBooks(page = 1) {
   const seq=++state.bookSeq;state.bookPage=page;const el=$('#book-results');$('#book-pages').replaceChildren();$('#book-filters').hidden=state.bookSource==='shelf';
   if(state.bookSource==='shelf'&&!state.user){empty(el,'登录，查看你的书架','书架来自原应用账号；本机收藏可在“我的生词”中查看。',{label:'登录账号',run:openAccount});return;} const category=$('#secondary-category').value; if(state.bookSource==='catalog'&&!category){empty(el,'请选择词书分类','选择二级分类后显示对应词书。');return;} loading(el,'正在载入词书…');
-  try{const name=state.bookSource==='shelf'?'myBooks':category?'books':'homeBooks';const params=name==='myBooks'?{type:1,page,size:PAGE_SIZE}:name==='books'?{category_id:category,page,size:PAGE_SIZE}:{};const data=await call(name,params);if(seq!==state.bookSeq)return;const list=rows(data);settled(el);el.replaceChildren();if(!list.length)empty(el,'这里还没有词书',state.bookSource==='shelf'?'原服务没有返回当前账号的词书。':'试试其他分类，或稍后再来看看。');list.forEach(item=>{const card=node('article','book-card');card.append(node('div','book-cover',text(item.name).slice(0,10)),node('h3','',text(item.name)),node('p','muted',`${text(bookValue(item,'word_count'))||'—'} 词 · ${text(item.category)}`),node('span','tag',payLabel(item)),button('查看词书 ↗',()=>openBook(item)));el.append(card);});if(name!=='homeBooks')pager($('#book-pages'),page,hasMore(data,list,PAGE_SIZE),loadBooks);}catch(error){if(seq===state.bookSeq)showError(el,error,()=>loadBooks(page));}
+   try{const name=state.bookSource==='shelf'?'myBooks':category?'books':'homeBooks';const params=name==='myBooks'?{type:3,page,size:PAGE_SIZE}:name==='books'?{category_id:category,page,size:PAGE_SIZE}:{};const data=await call(name,params);if(seq!==state.bookSeq)return;const list=rows(data);settled(el);el.replaceChildren();if(!list.length)empty(el,'这里还没有词书',state.bookSource==='shelf'?'原服务没有返回当前账号的词书。':'试试其他分类，或稍后再来看看。');list.forEach(item=>{const card=node('article','book-card');card.append(node('div','book-cover',text(item.name).slice(0,10)),node('h3','',text(item.name)),node('p','muted',`${text(bookValue(item,'word_count'))||'—'} 词 · ${text(item.category)}`),node('span','tag',payLabel(item)),button('查看词书 ↗',()=>openBook(item)));card.append(button('开始学习',()=>activateBook(item),'start-learning'));if(state.user&&text(item.id)){const remove=state.bookSource==='shelf';card.append(button(remove?'移出书架':'加入书架',event=>updateShelf(item,remove,event)));}el.append(card);});if(name!=='homeBooks')pager($('#book-pages'),page,hasMore(data,list,PAGE_SIZE),loadBooks);}catch(error){if(seq===state.bookSeq)showError(el,error,()=>loadBooks(page));}
 }
-async function openBook(item) { const {seq,content}=detailStart(text(item.name));const el=node('div','detail-body');content.append(el);loading(el);try{const result=await call('bookInfo',{id:item.id});if(!detailCurrent(seq))return;const data={...item,...(result&&typeof result==='object'&&!Array.isArray(result)?result:{})};settled(el);el.replaceChildren(node('p','',`${text(bookValue(data,'word_count'))||'—'} 个词条`),node('p','',payLabel(data)));if(data.purchaseExplain)el.append(node('p','notice',text(data.purchaseExplain)));el.append(node('p','notice','选为查询上下文后，词条和例句会带上这本词书的信息。网页版目前不下载原应用的离线词库，无法逐章浏览全书。'));el.append(button('在这本词书中查词',()=>{state.book={id:text(item.id),name:text(data.name)};$('#detail-dialog').close();renderBookContext();setView('search');$('#search-input').focus();},'primary'));const desc=text(bookValue(data,'desc_url'));if(desc){try{const url=new URL(desc);if(['https:','http:'].includes(url.protocol)){const a=node('a','small-link','查看原服务介绍 ↗');a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';el.append(a);}}catch{}}}catch(error){if(detailCurrent(seq))showError(el,error,()=>openBook(item));} }
+async function updateShelf(item,remove,event) {
+  if(!state.user){toast('请先登录账号。');return;}const b=event.currentTarget;b.disabled=true;
+  try{await call(remove?'delUserBook':'addUserBook',{book_id:item.id});toast(remove?'已移出书架':'已加入书架');await loadBooks(state.bookPage);}catch(error){toast(error.message||'书架更新失败，请稍后重试。');}finally{b.disabled=false;}
+}
+async function openBook(item) { const {seq,content}=detailStart(text(item.name));const el=node('div','detail-body');content.append(el);loading(el);try{const result=await call('bookInfo',{id:item.id});if(!detailCurrent(seq))return;const data={...item,...(result&&typeof result==='object'&&!Array.isArray(result)?result:{})};settled(el);el.replaceChildren(node('p','',`${text(bookValue(data,'word_count'))||'—'} 个词条`),node('p','',payLabel(data)));if(data.purchaseExplain)el.append(node('p','notice',text(data.purchaseExplain)));el.append(node('p','notice','可以开始每日学习，学习进度会保存在原账号并支持与手机同步。'));el.append(button('开始学习',()=>activateBook({...item,...data}),'primary'));el.append(button('在这本词书中查词',()=>{state.book={id:text(item.id),name:text(data.name)};$('#detail-dialog').close();renderBookContext();setView('search');$('#search-input').focus();},'quiet'));const desc=text(bookValue(data,'desc_url'));if(desc){try{const url=new URL(desc);if(['https:','http:'].includes(url.protocol)){const a=node('a','small-link','查看原服务介绍 ↗');a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';el.append(a);}}catch{}}}catch(error){if(detailCurrent(seq))showError(el,error,()=>openBook(item));} }
 function renderBookContext() { const el=$('#book-context');el.hidden=!state.book;el.replaceChildren();if(state.book)el.append(node('span','',`词书上下文：${state.book.name}`),button('取消',()=>{state.book=null;renderBookContext();},'small-link')); }
-function syncAccount() { $('#account-label').textContent=state.user?.nickname|| (state.user?'我的账号':'登录账号'); const scope=state.user?`${state.user.nickname||'当前账号'}的生词与复习记录仅保存在此浏览器，不会云同步。`:'游客的生词与复习记录仅保存在此浏览器；登录后使用独立的账号收藏。';$$('.local-scope').forEach(el=>{el.textContent=scope;});loadSaved();if(state.view==='saved')renderSaved();if(state.view==='review')startReview();if(state.view==='books')loadBooks(); }
+function dailyBookKey() { return state.user?.id ? `rootwords:daily:v1:user:${state.user.id}` : ''; }
+function dailyIdentity() { return `${state.user?.id || ''}:${state.dailyBook?.id || ''}`; }
+function dailyCurrent(seq, identity) { return seq === state.dailySeq && identity === dailyIdentity(); }
+function resetDaily() {
+  ++audioSeq; if(currentAudio)currentAudio.pause(); state.book=null; renderBookContext();
+  clearInterval(state.dailyTimer); state.dailyTimer = null; ++state.dailySeq; state.daily = null; state.dailyBook = null; state.dailyBusy = false; state.dailyConflict = false; state.dailyRevealed = false; state.dailyStatus = ''; state.dailyMode = 'new';
+  if (state.user) { try { const book = JSON.parse(localStorage.getItem(dailyBookKey()) || 'null'); if (book && typeof book.id === 'string' && book.id && typeof book.name === 'string') state.dailyBook = book; } catch { toast('无法读取上次学习的词书，请重新从书架选择。'); } }
+  renderDaily();
+  if (state.dailyBook) { state.dailyTimer = setInterval(autoSyncDaily, 300000); loadDaily(true); }
+}
+function activateBook(item) {
+  if (!state.user) { setView('daily'); openAccount(); return; }
+  const id = text(field(item, 'id', 'book_id', 'bookId')); if (!id) { toast('这本词书缺少编号，暂时无法学习。'); return; }
+  const book = {id, name: text(item.name) || '我的词书'};
+  try { localStorage.setItem(dailyBookKey(), JSON.stringify(book)); } catch { toast('浏览器无法保存词书，下次访问需重新选择。'); }
+  clearInterval(state.dailyTimer); ++audioSeq; if(currentAudio)currentAudio.pause(); ++state.dailySeq; state.daily = null; state.dailyBook = book; state.dailyBusy = false; state.dailyConflict = false; state.dailyStatus = ''; state.dailyRevealed = false; state.book = book; renderBookContext();
+  $('#detail-dialog').close(); state.dailyTimer = setInterval(autoSyncDaily, 300000); setView('daily');
+}
+function autoSyncDaily() { if (state.user && state.dailyBook && state.daily && !state.dailyBusy && !state.dailyConflict && navigator.onLine !== false && document.visibilityState !== 'hidden') dailyAction('sync'); }
+async function loadDaily(initial = false) {
+  if (!state.sessionReady || !state.user || !state.dailyBook) { renderDaily(); return; }
+  if (state.dailyBusy) return;
+  if (state.daily && !initial) { renderDaily(); return; }
+  const identity=dailyIdentity(); const loaded=await dailyAction('state');
+  if (loaded && identity===dailyIdentity() && state.daily && !state.dailyBusy && !state.dailyConflict) autoSyncDaily();
+}
+function applyDaily(result) {
+  if (!result.learning || typeof result.learning !== 'object' || !Number.isSafeInteger(result.revision)) throw new Error('学习响应不完整，请重试。');
+  state.daily = result; state.dailyRevealed = false;
+  const stage = result.learning.current?.stage; const mode={STUDY:'new',EBBINGHAUS_REVIEW:'review',SUMMARY:'summary'}[stage]||stage; if (['new','review','summary'].includes(mode)) state.dailyMode = mode;
+}
+function dailySyncLabel(result) {
+  if (result.dirty) return '已保存网页进度 · 待上传手机/云端';
+  if (!result.lastAck) return '网页进度已读取 · 云端尚无确认记录';
+  const raw = Number(result.lastAck); const date = new Date(Number.isFinite(raw) ? (raw < 1e12 ? raw * 1000 : raw) : result.lastAck);
+  return `云端已确认${Number.isFinite(date.getTime()) ? ' · ' + date.toLocaleString('zh-CN') : ''}`;
+}
+async function dailyAction(action, params = {}) {
+  if (!state.user || !state.dailyBook || state.dailyBusy || (action !== 'state' && action !== 'sync' && !state.daily)) return false;
+  if(state.dailyConflict&&(action!=='sync'||!['cloud','local'].includes(params.resolve)))return false;
+  const identity = dailyIdentity(); const seq = ++state.dailySeq; const bookId = state.dailyBook.id;
+  state.dailyBusy = true; state.dailyStatus = action === 'sync' ? '正在与手机/云端同步…' : action === 'answer' ? '正在保存回答…' : '正在载入学习进度…'; renderDaily();
+  try {
+    const result = await request('./api/learning', {book_id:bookId, action, revision:state.daily?.revision, ...(action==='sync'?{resolve:''}:{}), ...params}, 90000);
+    if (!dailyCurrent(seq, identity)) return false; applyDaily(result); state.dailyConflict = false; state.dailyStatus = dailySyncLabel(result); return true;
+  } catch (error) {
+    if (!dailyCurrent(seq, identity)) return false;
+    if (action === 'sync' && error.conflict) {
+      state.dailyConflict=true; state.dailyStatus='手机/云端和网页进度都有更新，请手动选择。另一份会保留备份。';
+    } else if (error.status === 409) {
+      state.dailyConflict = false;
+      const message = '进度已被其他页面更新，已重新读取；请确认当前任务后再操作。';
+      try { const result = await request('./api/learning', {book_id:bookId, action:'state'},90000); if (!dailyCurrent(seq, identity)) return false; applyDaily(result); state.dailyStatus = message; } catch (refreshError) { if (dailyCurrent(seq, identity)) state.dailyStatus = `${message} 刷新失败：${refreshError.message}`; }
+    } else state.dailyStatus = `${action === 'sync' ? '同步失败，网页进度已保留' : '操作未完成'}：${error.message}`;
+    return false;
+  } finally { if (dailyCurrent(seq, identity)) { state.dailyBusy = false; renderDaily(); } }
+}
+function dailyControls() {
+  const unavailable = state.dailyBusy || !state.user || !state.dailyBook || !state.daily;
+  $$('#view-daily button, #view-daily input').forEach(el => { if (!el.dataset.dailyAlways) el.disabled = unavailable || (state.dailyConflict && !el.dataset.dailyResolve); });
+  $('#daily-content').setAttribute('aria-busy', String(state.dailyBusy));
+}
+function renderDaily() {
+  const el = $('#daily-content'); const stats = $('#daily-stats'); stats.replaceChildren(); $('#daily-sync-status').textContent = state.dailyStatus || '等待加载';
+  $$('[data-daily-mode]').forEach(b => {const active=b.dataset.dailyMode === state.dailyMode;b.setAttribute('aria-pressed',String(active));b.className=active?'primary':'quiet';});
+  if (!state.sessionReady || !state.user || !state.dailyBook) {
+    const ready = state.sessionReady; empty(el, !ready ? '正在确认账号' : !state.user ? '登录，继续每日学习' : '选一本词书开始', !ready ? '账号确认后加载学习进度。' : !state.user ? '每日学习与原账号同步；“我的生词”收藏仍仅保存在此浏览器。' : '到词书目录打开“我的书架”，点击词书的“开始学习”。', !ready ? null : !state.user ? {label:'登录账号',run:openAccount} : {label:'去我的书架',run:openDailyShelf});
+    $$('#daily-content button').forEach(b => b.dataset.dailyAlways = 'true'); dailyControls(); return;
+  }
+  const heading = node('div','daily-stat'); heading.append(node('strong','',state.dailyBook.name),node('span','','当前词书')); stats.append(heading);
+  if (!state.daily) { empty(el, state.dailyBusy ? '正在载入学习进度' : '暂时无法读取学习进度', state.dailyStatus || '请稍后重试。', state.dailyBusy ? null : {label:'重新加载',run:() => loadDaily(true)}); $$('#daily-content button').forEach(b => b.dataset.dailyAlways = 'true'); dailyControls(); return; }
+  const learning = state.daily.learning; $('#daily-num').value = learning.dailyNum;
+  for (const [label,value] of [['今日学习',`${learning.todayLearned} / ${learning.dailyNum}`],['累计学习',`${learning.learned} / ${learning.total}`],['到期复习',learning.reviewDue],['错题',learning.summaryCount]]) { const box = node('div','daily-stat'); box.append(node('strong','',value),node('span','',label)); stats.append(box); }
+  el.replaceChildren();
+  if (state.dailyConflict) { const box = node('div','daily-card'); box.append(node('p','','手机/云端和网页都有更新。明确选择一份进度继续，另一份会保留备份。')); const actions = node('div','daily-conflict'); for (const [label,resolve] of [['采用手机/云端进度','cloud'],['采用网页进度','local']]) { const b = button(label,() => dailyAction('sync',{resolve}),'quiet'); b.dataset.dailyResolve = resolve; actions.append(b); } box.append(actions); el.append(box); }
+  const current = learning.current;
+  if (!current) { const box = node('div','empty-state'); box.append(node('strong','','当前批次已完成'),node('p','',`今日还有 ${learning.newRemaining} 个新词、${learning.reviewDue} 个到期复习词。选择上方新词、复习或错题继续。`)); el.append(box); dailyControls(); return; }
+  const word = current.word; const card = node('div','daily-card'); el.append(card);
+  const labels = {RECOLLECT:'回想词义',SPELL:'拼写单词',SELECT_CHINESE:'选择释义',SELECT_WORD:'选择单词',VOICE:'听音选词'}; card.append(node('span','tag',`${learning.date} · ${{new:'新词',review:'复习',summary:'错题'}[state.dailyMode] || '学习'} · ${labels[current.type] || current.type}`));
+  if (!word || !text(word.word)) { card.append(node('p','','当前词条数据缺失，请同步或重新载入。')); dailyControls(); return; }
+  const meaning = text(field(word,'full_meaning','fullMeaning','trs','meaning')) || '暂无释义';
+  if (['RECOLLECT','SELECT_CHINESE'].includes(current.type)) card.append(node('h2','',word.word),node('p','phonetics',text(field(word,'soundmark','uk','us'))));
+  if (current.type === 'RECOLLECT') {
+    if (!state.dailyRevealed) card.append(button('显示释义',() => {state.dailyRevealed = true; renderDaily();},'primary'));
+    else { card.append(node('p','daily-meaning',meaning)); const actions = node('div','daily-card-actions'); actions.append(button('不熟，再巩固',() => answerDaily(false)),button('已经记住 ✓',() => answerDaily(true),'primary')); card.append(actions); }
+  } else if (current.type === 'SPELL') {
+    card.append(node('p','daily-meaning',meaning)); const form = node('form'); const label = node('label','','根据释义拼写单词'); const input = node('input'); input.type = 'text'; input.autocomplete = 'off'; input.autocapitalize = 'none'; input.spellcheck = false; input.required = true; input.maxLength=200; input.setAttribute('aria-label','单词拼写'); label.append(input); const submit = node('button','primary','提交拼写'); submit.type = 'submit'; form.append(label,submit); form.addEventListener('submit',event => {event.preventDefault(); if (form.reportValidity()&&input.value.trim())answerDaily(undefined,{answerText:input.value.trim()});}); card.append(form);
+  } else if (['SELECT_CHINESE','SELECT_WORD','VOICE'].includes(current.type)) {
+    if (current.type === 'SELECT_WORD') card.append(node('p','daily-meaning',meaning));
+    if (current.type === 'VOICE') card.append(button('播放原声 ▷',event => playVoice(word.word,1,event.currentTarget),'primary'));
+    const choices = Array.isArray(learning.choices) ? learning.choices : [];
+    if (!choices.length) card.append(node('p','notice','当前练习缺少选项，无法提交答案。请同步后恢复练习；原任务会保留。'));
+    else { const options = node('div','daily-choices'); choices.forEach(choice => options.append(button(current.type === 'SELECT_CHINESE' ? text(choice.meaning) : text(choice.word),() => answerDaily(undefined,{selectedWordId:choice.wordId})))); card.append(options); }
+  } else card.append(node('p','notice','暂不支持此练习类型，原任务已保留。请稍后同步恢复。'));
+  const details = node('div','daily-card-actions'); details.append(button('查看详解 · 词根与构词',() => openWord({...word,book_id:state.dailyBook.id}),'small-link')); card.append(details); dailyControls();
+}
+async function answerDaily(known, extra = {}) {
+  const current = state.daily?.learning?.current; if (!current || state.dailyBusy || state.dailyConflict) return;
+  const identity = dailyIdentity(); ++audioSeq; if(currentAudio)currentAudio.pause();
+  if (await dailyAction('answer',{wordId:current.wordId,type:current.type,...(current.type==='RECOLLECT'?{known}:{}),...extra})) { if (identity === dailyIdentity()) toast('回答已保存到服务器，待同步手机/云端。'); }
+}
+function openDailyShelf() { state.bookSource = 'shelf'; $$('[data-book-source]').forEach(b => {const active=b.dataset.bookSource==='shelf';b.classList.toggle('selected',active);b.setAttribute('aria-pressed',String(active));}); setView('books'); }
+function syncAccount() { ++state.bookSeq; resetDaily(); $('#account-label').textContent=state.user?.nickname|| (state.user?'我的账号':'登录账号'); const scope=state.user?`${state.user.nickname||'当前账号'}的生词与复习记录仅保存在此浏览器，不会云同步。`:'游客的生词与复习记录仅保存在此浏览器；登录后使用独立的账号收藏。';$$('.local-scope').forEach(el=>{el.textContent=scope;});loadSaved();if(state.view==='saved')renderSaved();if(state.view==='review')startReview();if(state.view==='books')loadBooks(); }
 function openAccount() { $('#login-error').textContent='';const form=$('#login-form');const info=$('#account-info');form.hidden=!!state.user;info.hidden=!state.user;info.replaceChildren();if(state.user){$('#login-title').textContent=state.user.nickname||'我的账号';const details=node('div','account-details');details.append(node('p','',state.user.userPhone?`手机号 · ${state.user.userPhone}`:'已登录原应用账号'),node('span','membership',state.user.membershipStatus||(Number(state.user.memberLevel)>0?'会员账号':'普通账号')),node('p','muted','会员可用内容由原服务判断。此浏览器中的收藏按账号独立保存。'));details.append(button('退出登录',logout));info.append(details);}else $('#login-title').textContent='欢迎回到词根单词';if(!$('#login-dialog').open)$('#login-dialog').showModal(); }
 async function logout(event) { const b=event.currentTarget;b.disabled=true;try{await request('./api/logout',{});state.user=null;state.detailSeq++;$('#detail-dialog').close();$('#login-dialog').close();syncAccount();toast('已退出登录，当前为游客收藏。');}catch(error){toast(error.message);}finally{b.disabled=false;} }
 function setLoginMode(mode) { state.loginMode=mode;$$('[data-login-mode]').forEach(b=>{const active=b.dataset.loginMode===mode;b.classList.toggle('selected',active);b.setAttribute('aria-pressed',String(active));});$('#password-field').hidden=mode!=='password';$('#code-field').hidden=mode!=='code';$('#login-password').disabled=mode!=='password';$('#login-password').required=mode==='password';$('#login-code').disabled=mode!=='code';$('#login-code').required=mode==='code';$('#login-error').textContent=''; }
@@ -107,6 +214,15 @@ $('#send-code').addEventListener('click',sendCode);$('#login-form').addEventList
 $('#start-review').addEventListener('click',()=>setView('review'));
 $$('[data-book-source]').forEach(b=>b.addEventListener('click',()=>{state.bookSource=b.dataset.bookSource;$$('[data-book-source]').forEach(item=>{const active=item===b;item.classList.toggle('selected',active);item.setAttribute('aria-pressed',String(active));});loadBooks();}));
 $('#primary-category').addEventListener('change',changePrimary);$('#secondary-category').addEventListener('change',()=>loadBooks());$('#refresh-books').addEventListener('click',()=>{if(state.bookSource==='shelf')loadBooks();else loadCategories();});
+$('#daily-plan').addEventListener('submit',event=>{
+  event.preventDefault(); const input=$('#daily-num'); if(!input.reportValidity())return;
+  const dailyNum=Number(input.value); if(!Number.isSafeInteger(dailyNum)||dailyNum<1||dailyNum>200){toast('每日新学量须为 1–200 的整数。');return;}
+  dailyAction('plan',{dailyNum});
+});
+$('#daily-sync').addEventListener('click',()=>dailyAction('sync'));
+$$('[data-daily-mode]').forEach(b=>b.addEventListener('click',()=>{state.dailyMode=b.dataset.dailyMode;dailyAction('next',{mode:state.dailyMode});}));
+window.addEventListener('online',autoSyncDaily);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')autoSyncDaily();});
 window.addEventListener('storage',event=>{if(event.key===storageKey()){loadSaved();if(state.view==='saved')renderSaved();if(state.view==='review')startReview();}});
 async function initialize() { empty($('#search-results'),'从好奇开始，认识一个新单词','输入你想了解的词，查看它的释义、词根和例句。');setView(location.hash.slice(1)||'search');try{const result=await request('./api/session');state.user=result.user||null;state.sessionReady=true;syncAccount();}catch(error){toast(`账号状态读取失败：${error.message}`);$('#account-label').textContent='重试连接';$('#account-button').addEventListener('click',()=>{if(!state.sessionReady)initialize();},{once:true});}loadCategories(); }
 initialize();

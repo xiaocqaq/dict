@@ -15,6 +15,12 @@ export const routes = {
   books: ['/app/book/list', ['category_id', 'page', 'size']],
   myBooks: ['/app/bookShelf/userBooks', ['type', 'page', 'size']],
   homeBooks: ['/app/bookShelf/userHomePageBooks', []],
+  setBookStatus: ['/app/bookShelf/setBookStatus', ['book_id', 'status']],
+  addUserBook: ['/app/bookShelf/addUserBook', ['book_id']],
+  delUserBook: ['/app/bookShelf/delUserBook', ['book_id']],
+  userBookData: ['/app/bookShelf/userBookData', ['book_id']],
+  getBookCloudData: ['/app/bookShelf/getBookCloudData', ['book_id']],
+  bookFileUrl: ['/app/book/getFileUrl', ['book_id']],
   bookInfo: ['/app/book/info', ['id']],
   userInfo: ['/app/user/userInfo', []],
   tree: ['/app/tree?mode=list', ['target', 'type']],
@@ -82,6 +88,10 @@ export async function callUpstream(path, params, session, fetcher = fetch) {
 export function validateParams(name, params = {}) {
   if (!Object.hasOwn(routes, name)) throw new ApiError('不支持的接口', 404);
   if (!params || typeof params !== 'object' || Array.isArray(params)) throw new ApiError('参数格式错误');
+  if (['addUserBook', 'delUserBook', 'setBookStatus', 'userBookData', 'getBookCloudData', 'bookFileUrl'].includes(name)) {
+    if (!['string', 'number'].includes(typeof params.book_id) || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(String(params.book_id)) || ['0', 'NaN', 'Infinity'].includes(String(params.book_id))) throw new ApiError('请选择有效词书');
+  }
+  if (name === 'setBookStatus' && ![0, 1, '0', '1'].includes(params.status)) throw new ApiError('书架状态必须为上架或下架');
   const allowed = routes[name][1]; const result = {};
   for (const [key, value] of Object.entries(params)) {
     if (!allowed.includes(key)) throw new ApiError(`不支持的参数：${key}`);

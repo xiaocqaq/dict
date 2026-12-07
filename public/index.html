@@ -19,6 +19,7 @@
     <button data-view="books" class="nav-item"><span aria-hidden="true">▤</span>词书目录</button>
     <button data-view="saved" class="nav-item"><span aria-hidden="true">☆</span>我的生词</button>
     <button data-view="review" class="nav-item"><span aria-hidden="true">↻</span>翻卡复习</button>
+    <button data-view="daily" class="nav-item"><span aria-hidden="true">日</span>每日学习</button>
   </nav>
   <div class="sidebar-note"><div class="sprout" aria-hidden="true">✳</div><p>从一个词根出发，<br>让词汇慢慢生长。</p><small>一点理解，多一点记忆。</small></div>
   <div class="local-note">生词与复习记录<br>仅保存在此浏览器</div>
@@ -43,6 +44,15 @@
     <section id="view-books" class="view" hidden><div class="eyebrow">YOUR READING SHELF</div><h1>选一本词书，<em>循序积累。</em></h1><p class="lead">浏览原服务词书目录，登录后查看你的书架。</p><div class="toolbar"><div class="segmented" role="group" aria-label="词书来源"><button data-book-source="catalog" class="selected" aria-pressed="true">全部词书</button><button data-book-source="shelf" aria-pressed="false">我的书架</button></div><button id="refresh-books" class="quiet">刷新列表</button></div><div id="book-filters" class="filters"><label>一级分类<select id="primary-category"><option value="">推荐词书</option></select></label><label>二级分类<select id="secondary-category" disabled><option value="">请先选择一级分类</option></select></label></div><div id="book-results" class="book-grid" aria-live="polite"></div><div id="book-pages" class="pagination"></div></section>
     <section id="view-saved" class="view" hidden><div class="eyebrow">WORDS WORTH KEEPING</div><h1>把生词，<em>留给明天。</em></h1><p class="lead local-scope">收藏仅保存在此浏览器，不会同步到原应用。</p><div class="toolbar"><h2 id="saved-count">我的生词</h2><button id="start-review" class="primary">开始翻卡复习 ↗</button></div><div id="saved-results" class="results"></div></section>
     <section id="view-review" class="view" hidden><div class="eyebrow">A LITTLE EVERY DAY</div><h1>再见一面，<em>记得更牢。</em></h1><p class="lead local-scope">翻开释义，再判断自己是否记住。进度仅在此浏览器保存。</p><div id="review-content" aria-live="polite"></div></section>
+    <section id="view-daily" class="view" hidden>
+      <div class="eyebrow">DAILY LEARNING</div><h1>每天一点，<em>稳稳记住。</em></h1>
+      <p class="lead">学习进度先保存在本站服务器，再同步手机/云端；待同步时请留意状态提示。</p>
+      <form id="daily-plan" class="daily-toolbar"><label>每日新学量 <input id="daily-num" type="number" min="1" max="200" step="1" value="20" required></label><button id="save-daily-num" type="submit" class="quiet">保存计划</button></form>
+      <div class="daily-toolbar"><span id="daily-sync-status" role="status">等待加载</span><button id="daily-sync" type="button" class="quiet">立即同步</button></div>
+      <div id="daily-stats" class="daily-stats"></div>
+      <div class="daily-modes" role="group" aria-label="每日学习模式"><button data-daily-mode="new" class="primary" aria-pressed="true">新词</button><button data-daily-mode="review" class="quiet" aria-pressed="false">复习</button><button data-daily-mode="summary" class="quiet" aria-pressed="false">错题</button></div>
+      <div id="daily-content" aria-live="polite"></div>
+    </section>
     <footer>词根单词 · 网页学习空间<span>释义、词根与词书由原服务提供</span></footer>
   </main>
 </div>

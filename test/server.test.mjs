@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createCipheriv } from 'node:crypto';
 import { createApp } from '../server.mjs';
 import { buildRequest, decodeResponse, validateParams, callUpstream, publicUser } from '../api.mjs';
+import {ApiError} from '../api.mjs';
 
 test('APK encrypted envelope, including encrypted=false, decodes UTF-8', () => {
   const clear = {status:200, data:{word:'learn', trs:'学习'}};
@@ -126,4 +127,36 @@ test('sessions expire and logout succeeds even when upstream is unavailable',asy
   await h.request('/api/login',{mode:'password',phone:'13800000000',password:'x'});
   assert.equal((await h.request('/api/logout',{})).response.status,200);
   assert.equal((await h.request('/api/session')).body.user,null);
+});
+test('expired authorization while loading a book clears the login session', async t => {
+  const h = await harness(t, async () => ({status:200,data:{id:'expired-user',token:'secret'}}), {bookLoader:async()=>{throw new ApiError('登录已过期',401);}});
+  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'x'});
+  assert.equal((await h.request('/api/learning',{book_id:'C4',action:'state'})).response.status,401);
+  assert.equal((await h.request('/api/session')).body.user,null);
+});
+test('book shelf changes require login and preserve original fields and upstream failures',async t=>{
+  const calls=[]; const h=await harness(t,async(path,params,s)=>{
+    calls.push({path,params,user:s.user});
+    if(path.endsWith('/login'))return {status:200,data:{id:7,token:'private'}};
+    return path.endsWith('/delUserBook')?{status:500,msg:'移除失败'}:{status:200,data:null};
+  });
+  for(const name of ['addUserBook','delUserBook','userBookData','getBookCloudData','bookFileUrl']) {
+    assert.equal((await h.request('/api/call',{name,params:{book_id:'42'}})).response.status,401);
+  }
+  assert.equal(calls.length,0);
+  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'x'});
+  assert.equal((await h.request('/api/call',{name:'addUserBook',params:{book_id:'42'}})).body.status,200);
+  assert.deepEqual(calls.at(-1),{path:'/app/bookShelf/addUserBook',params:{book_id:'42'},user:{id:7,token:'private'}});
+  const failed=await h.request('/api/call',{name:'delUserBook',params:{book_id:42}});
+  assert.equal(failed.body.status,500);assert.equal(failed.body.msg,'移除失败');
+  assert.deepEqual(calls.at(-1).params,{book_id:42});
+});
+test('book operations reject missing or malformed ids and arbitrary snapshot registration',()=>{
+  for(const name of ['addUserBook','delUserBook','userBookData','getBookCloudData','bookFileUrl']) {
+    for(const params of [{},{book_id:''},{book_id:'../1'},{book_id:0},{book_id:-1},{book_id:'a/b'},{book_id:NaN},{book_id:Infinity}]) assert.throws(()=>validateParams(name,params));
+    assert.deepEqual(validateParams(name,{book_id:'42'}),{book_id:'42'});
+    assert.deepEqual(validateParams(name,{book_id:'20250529_CET-4_DGCH_Rand_1'}),{book_id:'20250529_CET-4_DGCH_Rand_1'});
+    assert.deepEqual(validateParams(name,{book_id:'C4'}),{book_id:'C4'});
+  }
+  assert.throws(()=>validateParams('addBookData',{book_id:'42',path:'anything',source:1,version:1}));
 });

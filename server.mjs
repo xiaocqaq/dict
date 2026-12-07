@@ -1,10 +1,13 @@
 import http from 'node:http';
 import { isIP } from 'node:net';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { ApiError, routes, callUpstream, validateParams, publicUser } from './api.mjs';
+import {loadBookWords} from './book.mjs';
+import {createProgressStore} from './progress.mjs';
+import {getLearningState, nextTask, answerTask, updatePlan} from './learning.mjs';
 
 const SESSION_TTL = 12 * 60 * 60 * 1000;
 const staticFiles = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/index.html', ['index.html', 'text/html; charset=utf-8']], ['/styles.css', ['styles.css', 'text/css; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8']]]);
@@ -23,7 +26,7 @@ async function readJson(req) {
   return value;
 }
 
-export function createApp({upstream = callUpstream, publicOrigin = process.env.PUBLIC_ORIGIN || '', clock = Date.now, trustProxy = process.env.TRUST_LOOPBACK_PROXY === '1'} = {}) {
+export function createApp({upstream = callUpstream, publicOrigin = process.env.PUBLIC_ORIGIN || '', clock = Date.now, trustProxy = process.env.TRUST_LOOPBACK_PROXY === '1', bookLoader = loadBookWords, progressDirectory = process.env.PROGRESS_DIR || './data/progress', progressStore = createProgressStore({directory: progressDirectory, upstream, clock})} = {}) {
   const sessions = new Map(); const rates = new Map();
   function clientIp(req) {
     const peer = req.socket.remoteAddress || 'local';
@@ -65,6 +68,7 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; media-src 'self' https:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    let expireCurrent;
     try {
       const host = req.headers.host || '';
       if (!configuredOrigin && !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host)) throw new ApiError('外部访问请配置 PUBLIC_ORIGIN', 403);
@@ -82,13 +86,14 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
       const ip = clientIp(req);
       clean(clock());
       limit(`api:${ip}`, 240, 60000);
-      if (!['/api/session', '/api/login', '/api/sms', '/api/logout', '/api/call'].includes(url.pathname)) throw new ApiError('接口不存在', 404);
+      if (!['/api/session', '/api/login', '/api/sms', '/api/logout', '/api/call', '/api/book-words', '/api/learning'].includes(url.pathname)) throw new ApiError('接口不存在', 404);
       if (req.method !== (url.pathname === '/api/session' ? 'GET' : 'POST')) throw new ApiError('不支持的请求方法', 405);
       const s = session(req, res);
       const requestSessionId = s.id;
       function ensureCurrent() {
         if (sessions.get(requestSessionId) !== s) throw new ApiError('账号状态已改变，请重新操作', 409);
       }
+      expireCurrent = () => { ensureCurrent(); s.user = null; rotate(s, res); };
       if (url.pathname === '/api/session' && req.method === 'GET') return send(res, 200, {user: publicUser(s.user)});
       if (req.method !== 'POST') throw new ApiError('不支持的请求方法', 405);
       const body = await readJson(req);
@@ -128,15 +133,71 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
       if (url.pathname === '/api/call') {
         if (typeof body.name !== 'string') throw new ApiError('缺少接口名称');
         const params = validateParams(body.name, body.params);
-        if (['myBooks', 'homeBooks', 'userInfo'].includes(body.name) && !s.user) throw new ApiError('请先登录原账号', 401);
+        if (['myBooks', 'homeBooks', 'userInfo', 'addUserBook', 'delUserBook', 'setBookStatus', 'userBookData', 'getBookCloudData', 'bookFileUrl'].includes(body.name) && !s.user) throw new ApiError('请先登录原账号', 401);
         const result = await upstream(routes[body.name][0], params, {...s});
         ensureCurrent();
         if (Number(result.status) === 1001) { s.user = null; rotate(s, res); return send(res, 401, {status: 1001, msg: result.msg || '登录已过期，请重新登录'}); }
         if (body.name === 'userInfo' && result.data) result.data = publicUser(result.data);
         return send(res, 200, result);
       }
+      if (url.pathname === '/api/book-words') {
+        if (!s.user) throw new ApiError('请先登录原账号', 401);
+        if (typeof body.book_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(body.book_id)) throw new ApiError('请选择有效词书');
+        const words = await bookLoader(body.book_id, {...s}, upstream);
+        ensureCurrent();
+        return send(res, 200, {words});
+      }
+      if (url.pathname === '/api/learning') {
+        if (!s.user) throw new ApiError('请先登录原账号', 401);
+        const bookId = body.book_id;
+        if (typeof bookId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(bookId)) throw new ApiError('请选择有效词书');
+        if (!['state', 'next', 'answer', 'plan', 'sync'].includes(body.action)) throw new ApiError('未知学习操作');
+        const auth = {...s}; const userId = auth.user.id;
+        const words = await bookLoader(bookId, auth, upstream); ensureCurrent();
+        const result = await progressStore.withLock(userId, bookId, async () => {
+          ensureCurrent();
+          let record = await progressStore.load(userId, bookId); ensureCurrent();
+          if (body.action === 'sync') {
+            if (body.resolve && body.revision !== record.revision) throw new ApiError('学习状态已更新，请重新选择进度', 409);
+            try { record = await progressStore.sync(auth, bookId, record, {resolve: body.resolve || '', assertCurrent: ensureCurrent}); }
+            catch (error) { if (error.status === 409) return {conflict: true, msg: error.message}; throw error; }
+          } else {
+            if (body.action !== 'state' && body.revision !== record.revision) throw new ApiError('学习状态已更新，请刷新后继续', 409);
+            const snapshot = record.snapshot;
+            try {
+            if (body.action === 'next') nextTask(snapshot, words, body.mode, clock());
+            else if (body.action === 'answer') {
+              const current = snapshot.BatchTable[0]; if (!current) throw new ApiError('当前没有待完成的练习', 409);
+              if (body.wordId !== current.wordId || body.type !== current.type) throw new ApiError('学习任务已改变，请刷新后继续', 409);
+              let known;
+              if (current.type === 'RECOLLECT' || current.type === 'SUMMARY') known = body.known;
+              else if (current.type === 'SPELL') known = typeof body.answerText === 'string' && body.answerText.trim().toLocaleLowerCase() === words.find(word => word.word_id === current.wordId)?.word?.toLocaleLowerCase();
+              else known = typeof body.selectedWordId === 'string' && body.selectedWordId === current.wordId;
+              if (typeof known !== 'boolean') throw new ApiError('答案格式无效');
+              answerTask(snapshot, words, {wordId: current.wordId, type: current.type, known}, clock());
+            } else if (body.action === 'plan') {
+              if (!Number.isSafeInteger(body.dailyNum) || body.dailyNum < 1 || body.dailyNum > 200) throw new ApiError('每日新学量须为1–200的整数');
+              updatePlan(snapshot, body.dailyNum);
+            }
+            else if (body.action !== 'state') throw new ApiError('未知学习操作');
+            } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(error.message, /过期|已改变/.test(error.message) ? 409 : 400); }
+            ensureCurrent();
+            if (body.action !== 'state') record = await progressStore.save(userId, bookId, {...record, dirty: true, revision: record.revision + 1});
+          }
+          ensureCurrent();
+          const learning = getLearningState(record.snapshot, words, clock());
+          if (learning.current && ['SELECT_CHINESE', 'SELECT_WORD', 'VOICE'].includes(learning.current.type)) {
+            const index = words.findIndex(word => word.word_id === learning.current.wordId);
+            learning.choices = [learning.current.word, ...words.slice(Math.max(0, index - 3), index).concat(words.slice(index + 1, index + 4))].filter(Boolean).slice(0, 4).map(word => ({wordId: word.word_id, word: word.word, meaning: word.full_meaning}));
+            for (let i = learning.choices.length - 1; i > 0; i--) { const j = randomInt(i + 1); [learning.choices[i], learning.choices[j]] = [learning.choices[j], learning.choices[i]]; }
+          }
+          return {learning, revision: record.revision, dirty: record.dirty, lastAck: record.lastAck};
+        });
+        ensureCurrent(); return send(res, result.conflict ? 409 : 200, result);
+      }
       throw new ApiError('接口不存在', 404);
     } catch (error) {
+      if (error instanceof ApiError && error.status === 401) { try { expireCurrent?.(); } catch (changed) { error = changed; } }
       if (!res.headersSent) send(res, error instanceof ApiError ? error.status : 500, {msg: error instanceof ApiError ? error.message : '服务暂时不可用，请稍后再试'});
       else res.end();
     }
