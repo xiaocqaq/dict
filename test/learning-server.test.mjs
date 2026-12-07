@@ -11,7 +11,7 @@ const words=Array.from({length:12},(_,i)=>({word_id:String(i+1),word:`word${i+1}
 async function fixture(t) {
  const directory=await mkdtemp(join(tmpdir(),'learning-api-'));t.after(()=>rm(directory,{recursive:true,force:true}));
  const upstream=async(path,params)=>path.endsWith('/login')?{status:200,data:{id:params.password,token:'secret'}}:{status:200,data:null};
- const store=createProgressStore({directory,upstream,clock:()=>now});
+  const store=createProgressStore({directory,upstream,clock:()=>now,cloudReadOnly:false});
  const originalSync=store.sync;let conflict=false;store.sync=(...args)=>{if(conflict)throw new ApiError('双方都有新进度',409);return originalSync(...args);};
  const server=createApp({upstream,bookLoader:async()=>words,progressStore:store,clock:()=>now});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));
  const origin=`http://127.0.0.1:${server.address().port}`;let cookie='';

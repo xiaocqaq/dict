@@ -1,15 +1,15 @@
 :root {
   font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  color: #263f36;
-  background: #f7f8f5;
+  color: #28362f;
+  background: #f6f5f1;
   font-synthesis: none;
   color-scheme: light;
-  --paper: #f7f8f5;
+  --paper: #f6f5f1;
   --card: #fff;
   --green: #225849;
-  --ink: #263f36;
-  --muted: #6b786f;
-  --line: #e0e6df;
+  --ink: #28362f;
+  --muted: #69736c;
+  --line: #e5e7df;
   --mint: #eaf1e9;
   --red: #a43e36;
 }
@@ -42,12 +42,12 @@ button,
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 6px 12px;
+  min-height: 36px;
+  padding: 7px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #fff;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   line-height: 1.4;
   text-decoration: none;
@@ -226,7 +226,7 @@ h1 small {
   width: 208px;
   padding: 30px 19px 24px;
   border-right: 1px solid var(--line);
-  background: #eef2e9;
+  background: #f0f1ea;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -286,8 +286,9 @@ h1 small {
   text-align: center;
 }
 .nav-item.active {
-  background: var(--green);
-  color: white;
+  background: #e0e9dc;
+  color: #204d3e;
+  font-weight: 650;
 }
 .nav-item:hover:not(.active) {
   background: #e1eadd;
@@ -318,8 +319,8 @@ h1 small {
   align-items: center;
   justify-content: space-between;
   padding: 0 38px;
-  background: #fcfdf9;
-  font-size: 11px;
+  background: #fcfcf9;
+  font-size: 12px;
   color: #7b857b;
 }
 .topbar b {
@@ -343,8 +344,8 @@ h1 small {
   color: #6a7d63;
 }
 main {
-  padding: 30px 38px 0;
-  max-width: 1550px;
+  padding: 30px 36px 0;
+  max-width: 1280px;
   margin: auto;
   min-height: calc(100vh - 64px);
 }
@@ -798,8 +799,9 @@ main {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin: 0 0 18px;
-  font-size: 12px;
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--muted);
 }
 .daily-focus-bar > div {
   display: flex;
@@ -812,9 +814,10 @@ main {
 .daily-card {
   background: white;
   border: 1px solid var(--line);
-  border-radius: 13px;
-  padding: 23px;
+  border-radius: 18px;
+  padding: 32px;
   margin: 12px 0;
+  box-shadow: 0 4px 24px #28362f04;
 }
 .study-word {
   font:
@@ -878,11 +881,6 @@ main {
   display: flex;
   gap: 9px;
   flex-wrap: wrap;
-}
-.word-content {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 16px;
 }
 .word-content-main,
 .word-content-reference,
@@ -963,15 +961,6 @@ main {
   color: #768b6d;
   font-size: 11px;
   font-style: italic;
-}
-.word-content-bottom,
-.study-full {
-  grid-column: 1/-1;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 22px;
-  border-top: 1px solid var(--line);
-  padding-top: 17px;
 }
 .related-word {
   display: flex;
@@ -1229,62 +1218,243 @@ article {
 }
 .word-content {
   display: block;
+  font-size: 15px;
 }
 .word-content-header {
   display: flex;
   justify-content: space-between;
   gap: 20px;
   align-items: flex-start;
-  margin-bottom: 20px;
+  padding-bottom: 28px;
+  margin-bottom: 28px;
+  border-bottom: 1px solid var(--line);
+}
+.word-content-header > div {
+  min-width: 0;
+}
+.word-kicker {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1.5px;
 }
 .word-content-header .study-word {
-  margin-top: 2px;
+  font-size: clamp(36px, 3.8vw, 52px);
+  font-weight: 500;
+  letter-spacing: -1.3px;
+  color: #203c30;
+  margin: 0 0 14px;
 }
 .word-content-header .phonetics {
-  margin-bottom: 0;
+  font-size: 14px;
+  margin: 0;
+}
+.word-pronunciation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+.word-content-header > .save-button {
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  min-width: 44px;
+  min-height: 44px;
+  flex-shrink: 0;
+  margin-top: 4px;
 }
 .study-detail-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 25px;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 36px;
 }
-.study-full {
-  margin-top: 18px;
+.study-main {
+  min-width: 0;
 }
-.study-full .word-card {
-  display: block;
-  background: none;
+.word-content .study-full-section {
+  padding: 26px 0;
+}
+.word-content .study-full-section:first-child {
+  padding-top: 0;
+}
+.word-content .study-full-section:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.word-content .study-full-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  margin-bottom: 18px;
+}
+.section-number {
+  color: #617660;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.word-content .study-full-section p {
+  font-size: 15px;
+  line-height: 1.85;
+  margin: 10px 0;
+}
+.word-content .inline-meaning {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.word-content .inline-meaning strong {
+  flex-shrink: 0;
+  color: var(--green);
+  font-size: 13px;
+  min-width: 25px;
+}
+.word-content .word-forms {
+  font-size: 13px;
+  line-height: 1.7;
+  gap: 8px 20px;
+  margin: 22px 0 0;
+  padding: 18px 20px;
+  background: #f7f8f4;
+  border-radius: 10px;
+}
+.word-content .word-forms dt {
+  color: var(--muted);
+}
+.word-content .word-forms dd {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 15px;
+}
+.word-content .study-reference {
+  padding: 24px;
+  background: #f5f6f0;
+  border: 1px solid #e8ebdf;
+  border-radius: 12px;
+}
+.reference-heading {
+  padding-bottom: 20px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid #dde2d5;
+}
+.reference-heading .word-kicker {
+  color: var(--green);
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+.reference-heading p {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 6px 0 0;
+}
+.word-content .root-facts {
+  font-size: 13px;
+  line-height: 1.75;
+  margin-bottom: 18px;
+}
+.word-content .root-facts > div {
+  grid-template-columns: 58px minmax(0, 1fr);
+  padding: 6px 0;
+}
+.word-content .study-reference .study-full-section p {
+  font-size: 14px;
+}
+.word-content .reference-section {
+  padding: 14px 0;
+}
+.word-content .root-chip {
+  font-size: 13px;
+  line-height: 1.6;
+  background: #fff;
+}
+.word-content .sentence {
+  position: relative;
+  border: 0;
+  border-left: 2px solid #d9e3d4;
+  padding: 0 0 0 18px;
+  margin: 20px 0;
+}
+.word-content .sentence p {
+  font-size: 15px !important;
+  line-height: 1.85;
+  margin: 6px 0;
+}
+.word-content .sentence p:first-child {
+  color: #35483c;
+}
+.word-content .sentence p.muted {
+  font-size: 13px !important;
+}
+.word-content .sentence small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.study-answer-actions .answer-actions {
+  border-top: 0;
+  padding: 0;
+  margin-top: 24px;
+}
+.study-answer-actions button {
+  min-height: 44px;
+  padding: 10px 20px;
+  font-size: 14px;
+}
+.word-content .related-section .word-card {
+  padding: 14px 0;
   border: 0;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
-  padding: 8px 0;
-  position: relative;
 }
-.study-full .word-link {
+.word-content .related-section .word-link {
+  font-size: 21px;
+}
+.word-content .related-section .word-meaning {
   font-size: 14px;
-  min-height: 22px;
 }
-.study-full .word-meaning {
-  font-size: 11px;
-  margin: 3px 0;
+.word-content .related-group h4 {
+  font-family: inherit;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
 }
-.study-full .save-button {
-  position: absolute;
-  top: 8px;
-  right: 0;
-  font-size: 16px;
-  min-height: 24px;
+.daily-card .study-question-heading > .tag {
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  font-size: 12px;
+  margin-bottom: 18px;
 }
-.study-full .word-main {
-  padding-right: 27px;
+.daily-card.compact-study {
+  padding: 44px;
 }
-.study-full .phonetics:empty {
-  display: none;
+.compact-study .study-word {
+  font-size: 48px;
+  margin-top: 20px;
+}
+.compact-study .recall-prompt {
+  font-size: 15px;
+  margin: 30px 0 20px;
+}
+.compact-study .reveal-answer {
+  min-height: 44px;
+  padding: 10px 24px;
+}
+.nav-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
 }
 .detail-notice {
-  color: #8a9783;
-  font-size: 10px !important;
-  margin-top: 20px;
+  color: var(--muted);
+  font-size: 11px !important;
+  margin: 28px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
 }
 .segmented a {
   display: inline-flex;
@@ -1332,16 +1502,12 @@ article {
 .study-answer-actions:empty {
   display: none;
 }
-.daily-card .study-question-heading > .tag {
-  margin-bottom: 15px;
-}
 @media (max-width: 700px) {
   .study-detail-grid {
     grid-template-columns: 1fr;
-    gap: 15px;
+    gap: 26px;
   }
   .word-content-header {
-    flex-wrap: wrap;
     gap: 9px;
   }
   .daily-tasks {
@@ -1371,8 +1537,7 @@ article {
     gap: 6px;
   }
   .word-content .study-reference {
-    border-top: 1px solid var(--line);
-    padding-top: 10px;
+    padding: 20px;
   }
   .daily-plan input {
     min-height: 40px;
@@ -1384,8 +1549,8 @@ article {
 }
 @media (min-width: 1600px) {
   main {
-    padding-left: 48px;
-    padding-right: 48px;
+    padding-left: 40px;
+    padding-right: 40px;
   }
   .book-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1438,6 +1603,10 @@ article {
   }
   .word-content {
     gap: 16px;
+  }
+  .study-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
   }
   .daily-heading {
     align-items: center;
@@ -1716,8 +1885,26 @@ article {
     font-size: 14px;
   }
   .daily-card {
-    padding: 17px;
+    padding: 22px 20px;
     margin: 10px 0;
+  }
+  .daily-card.compact-study {
+    padding: 28px 22px;
+  }
+  .study-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .word-content-header {
+    padding-bottom: 22px;
+    margin-bottom: 24px;
+  }
+  .word-content .word-forms {
+    padding: 15px;
+    gap: 8px 14px;
+  }
+  .study-answer-actions button {
+    padding: 10px 12px;
+    font-size: 13px;
   }
   .daily-focus-bar {
     gap: 7px;
@@ -1741,12 +1928,6 @@ article {
   .word-content {
     grid-template-columns: 1fr;
     gap: 16px;
-  }
-  .word-content-bottom,
-  .study-full {
-    grid-template-columns: 1fr;
-    gap: 12px;
-    padding-top: 5px;
   }
   .word-content-reference {
     border-top: 1px solid var(--line);

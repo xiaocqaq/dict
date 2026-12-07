@@ -30,6 +30,7 @@ async function readJson(req) {
 
 export function createApp({upstream = callUpstream, publicOrigin = process.env.PUBLIC_ORIGIN || '', clock = Date.now, trustProxy = process.env.TRUST_LOOPBACK_PROXY === '1', bookLoader = loadBookWords, progressDirectory = process.env.PROGRESS_DIR || './data/progress', progressStore = createProgressStore({directory: progressDirectory, upstream, clock}), backgroundSync = false, dictionaryCall} = {}) {
   const sessions = new Map(); const rates = new Map();
+  const cloudReadOnly = progressStore.cloudReadOnly !== false;
   const worker = createSyncWorker({store: progressStore, getSessions: () => sessions.values(), clock, onError: () => console.error('后台同步任务暂时不可用，本地进度保留')});
   function clientIp(req) {
     const peer = req.socket.remoteAddress || 'local';
@@ -116,7 +117,7 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         if (Number(result.status) !== 200) return send(res, 400, {msg: result.msg || '登录失败', status: result.status});
         const user = result.data;
         if (!user || !user.id || typeof user.token !== 'string' || !user.token) throw new ApiError('原服务未返回有效的登录凭据', 502);
-        s.user = user; s.syncPaused = false; rotate(s, res);
+        s.user = user; s.syncPaused = false; s.localBooks = new Set(); rotate(s, res);
         return send(res, 200, {user: publicUser(user)});
       }
       if (url.pathname === '/api/sms') {
@@ -164,6 +165,14 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         if (!['state', 'next', 'answer', 'plan', 'sync'].includes(body.action)) throw new ApiError('未知学习操作');
         const auth = {...s}; const userId = auth.user.id;
         const words = await bookLoader(bookId, auth, upstream); ensureCurrent();
+        if (cloudReadOnly && body.action === 'state') {
+          s.localBooks ||= new Set();
+          if (!s.localBooks.has(bookId)) {
+            try { await progressStore.synchronize(auth, bookId, {assertCurrent: ensureCurrent}); }
+            catch { /* A cloud read failure must not block learning from local records. */ }
+            ensureCurrent(); s.localBooks.add(bookId);
+          }
+        }
         if (body.action === 'sync') {
           try {
             await progressStore.synchronize(auth, bookId, {resolve: body.resolve || '', revision: body.revision, assertCurrent: ensureCurrent});
@@ -200,8 +209,10 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
             ensureCurrent();
             if (body.action !== 'state') {
               record = await progressStore.save(userId, bookId, {...record, dirty: true, revision: record.revision + 1});
-              const previous = await progressStore.syncStatus(userId, bookId);
-              if (!['conflict', 'auth_required', 'permission_required'].includes(previous?.state)) await progressStore.setSyncStatus(userId, bookId, {...previous, state: 'pending', message: '', retryAt: previous?.retryAt || clock() + 300000});
+              if (!cloudReadOnly) {
+                const previous = await progressStore.syncStatus(userId, bookId);
+                if (!['conflict', 'auth_required', 'permission_required'].includes(previous?.state)) await progressStore.setSyncStatus(userId, bookId, {...previous, state: 'pending', message: '', retryAt: previous?.retryAt || clock() + 300000});
+              }
             }
           }
           ensureCurrent();
@@ -211,7 +222,7 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
             learning.choices = [learning.current.word, ...words.slice(Math.max(0, index - 3), index).concat(words.slice(index + 1, index + 4))].filter(Boolean).slice(0, 4).map(word => ({wordId: word.word_id, word: word.word, meaning: word.full_meaning}));
             for (let i = learning.choices.length - 1; i > 0; i--) { const j = randomInt(i + 1); [learning.choices[i], learning.choices[j]] = [learning.choices[j], learning.choices[i]]; }
           }
-          return {learning, revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, backgroundSync};
+          return {learning, revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: cloudReadOnly ? null : await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, cloudReadOnly, backgroundSync: backgroundSync && !cloudReadOnly};
         });
         ensureCurrent(); return send(res, 200, result);
       }
@@ -224,7 +235,7 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
   });
   server.requestTimeout = 30000; server.headersTimeout = 10000;
   server.syncWorker = worker;
-  if (backgroundSync) server.once('listening', () => worker.start());
+  if (backgroundSync && !cloudReadOnly) server.once('listening', () => worker.start());
   server.once('close', () => { void worker.stop(); });
   return server;
 }
@@ -236,7 +247,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const storage = process.env.DATABASE_URL ? await createPostgresStorage({}) : null;
   if (storage) { const result = await storage.importLegacy(process.env.PROGRESS_DIR || './data/progress'); console.log(`PG进度迁移完成：${result.records}份进度，${result.backups}份备份`); }
   const progressStore = createProgressStore({storage, directory: process.env.PROGRESS_DIR, upstream: callUpstream});
-  const app = createApp({progressStore, bookLoader: storage ? createBookLoader({storage}) : loadBookWords, backgroundSync: Boolean(storage), dictionaryCall: storage ? createDictionaryCache({storage, upstream: callUpstream}) : undefined});
+  const app = createApp({progressStore, bookLoader: storage ? createBookLoader({storage}) : loadBookWords, dictionaryCall: storage ? createDictionaryCache({storage, upstream: callUpstream}) : undefined});
   app.listen(port, host, () => console.log(`词根单词网页版：http://${host}:${port}`));
   let stopping = false;
   const shutdown = async () => {

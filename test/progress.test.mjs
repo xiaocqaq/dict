@@ -37,7 +37,7 @@ async function fixture(t, options = {}) {
     if (init.method === 'GET') return new Response(state.zip, {headers: state.downloadHeaders});
     assert.equal(init.method, 'PUT'); return new Response('', {status: state.putStatus || 200});
   };
-  const store = createProgressStore({directory, upstream, fetcher, clock: () => NOW});
+  const store = createProgressStore({directory, upstream, fetcher, clock: () => NOW, cloudReadOnly: options.cloudReadOnly ?? false});
   const files = async (dir = directory) => {
     const result = [];
     for (const entry of await readdir(dir, {withFileTypes: true})) {
@@ -48,6 +48,33 @@ async function fixture(t, options = {}) {
   };
   return {store, state, directory, calls, files};
 }
+
+test('read-only sync keeps existing local answers even when forced to resolve cloud', async t => {
+  const {store, calls} = await fixture(t, {cloudReadOnly: true, cloud: cloud()});
+  const local = record(); await store.save(42, 'book', local);
+  assert.deepEqual(await store.synchronize(session, 'book', {force: true, resolve: 'cloud', revision: local.revision}), local);
+  assert.equal(calls.length, 0);
+});
+
+test('read-only sync imports a cloud snapshot once and then uses the saved record', async t => {
+  const snapshot = emptySnapshot('book', 17); snapshot.learned_words = ['native-word'];
+  const {store, calls} = await fixture(t, {cloudReadOnly: true, cloud: cloud(), zip: encodeSnapshot(snapshot)});
+  const imported = await store.synchronize(session, 'book');
+  assert.deepEqual(imported.snapshot, snapshot); assert.equal(imported.revision, 1);
+  const count = calls.length;
+  assert.deepEqual(await store.synchronize(session, 'book'), imported);
+  assert.equal(calls.length, count);
+  assert.ok(calls.filter(call => call.kind === 'fetch').every(call => call.init.method === 'GET'));
+  assert.ok(calls.filter(call => call.kind === 'api').every(call => call.path.endsWith('/getBookCloudData')));
+});
+
+test('read-only empty cloud initializes local progress without an upload', async t => {
+  const {store, calls} = await fixture(t, {cloudReadOnly: true, cloudStatus: 2001});
+  const local = await store.synchronize(session, 'book');
+  assert.equal(local.revision, 1); assert.equal(local.dirty, false);
+  await store.synchronize(session, 'book');
+  assert.equal(calls.length, 1);
+});
 
 test('native status 2001 reads a new book without cloud progress', async t => {
   const {store, calls} = await fixture(t, {cloudStatus: 2001}); const local = record(false);

@@ -9,6 +9,7 @@ import Daily from "./Daily.jsx";
 import WordContent from "./WordContent.jsx";
 import RootContent from "./RootContent.jsx";
 import { Saved, Review } from "./Collection.jsx";
+import Icon from "./Icon.jsx";
 import "./styles.css";
 const views = {
   search: ["⌕", "探索单词"],
@@ -135,7 +136,7 @@ function App() {
               className={`nav-item ${view === key ? "active" : ""}`}
               aria-current={view === key ? "page" : undefined}
             >
-              <span aria-hidden="true">{icon}</span>
+              <Icon name={key} />
               {label}
             </a>
           ))}

@@ -59,7 +59,7 @@ async function bytes(response, limit = MAX_BYTES) {
   return Buffer.concat(chunks);
 }
 
-export function createProgressStore({directory = './data/progress', storage, upstream, fetcher = fetch, clock = Date.now}) {
+export function createProgressStore({directory = './data/progress', storage, upstream, fetcher = fetch, clock = Date.now, cloudReadOnly = true}) {
   const root = resolvePath(directory); const locks = new Map(); const synchronizations = new Map();
   function location(userId, bookId) { identity(userId, bookId); return join(root, hash(userId), hash(bookId)); }
   async function prepare(userId, bookId) {
@@ -165,10 +165,17 @@ export function createProgressStore({directory = './data/progress', storage, ups
     if (userId === undefined || userId === null) throw new ApiError('请先登录原账号', 401);
     identity(userId, bookId);
     if (!['', 'local', 'cloud'].includes(resolve)) throw new ApiError('请选择有效的冲突处理方式');
+    // Once local progress exists, it is authoritative; old clients cannot force an upload or replacement.
+    if (cloudReadOnly && (record.dirty || record.revision > 0 || time(record.lastAck) > 0)) return record;
     if (persistInitial) await save(userId, bookId, record);
     const cloud = await metadata(session, bookId);
     assertCurrent();
     const stamp = cloud ? hash(`${cloud.key}:${time(cloud.lastAck)}`) : '';
+    if (cloudReadOnly) {
+      const snapshot = cloud ? await download(cloud, session, bookId) : record.snapshot;
+      assertCurrent();
+      return commit({snapshot, lastAck: cloud?.lastAck || 0, dirty: false, revision: record.revision + 1, ...(stamp ? {cloudStamp: stamp} : {})}, 'download');
+    }
     const newer = cloud ? time(cloud.lastAck) > time(record.lastAck) || (record.cloudStamp ? record.cloudStamp !== stamp : time(record.lastAck) > 0) : Boolean(record.cloudStamp);
     if (newer && record.dirty && !resolve) {
       if (retainConflicts) {
@@ -274,6 +281,6 @@ export function createProgressStore({directory = './data/progress', storage, ups
       }
     } finally { release(); if (synchronizations.get(key) === current) synchronizations.delete(key); }
   }
-  const store = {load, save, sync, synchronize, withLock, syncStatus, setSyncStatus, listBooks: userId => storage ? storage.listBooks(userId) : Promise.resolve([]), backend: storage ? 'postgres' : 'file'};
+  const store = {load, save, sync, synchronize, withLock, syncStatus, setSyncStatus, cloudReadOnly, listBooks: userId => storage ? storage.listBooks(userId) : Promise.resolve([]), backend: storage ? 'postgres' : 'file'};
   return store;
 }

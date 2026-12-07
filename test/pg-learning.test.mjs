@@ -41,7 +41,7 @@ function browser(origin) {
   };
 }
 
-async function fixture(t) {
+async function fixture(t, cloudReadOnly = false) {
   // Never use DATABASE_URL; each opt-in run owns only its random test schema.
   const connectionString = process.env.TEST_DATABASE_URL;
   const schema = `rootwords_learning_test_${randomUUID().replaceAll('-', '')}`;
@@ -72,6 +72,7 @@ async function fixture(t) {
     const id = session.user.id; const bookId = params.book_id;
     state.apiCalls.push({path, id, bookId});
     if (path === '/app/bookShelf/getBookCloudData') {
+      if (state.failCloud) throw new Error('fixture cloud unavailable');
       const cloud = state.cloud.get(identity(id, bookId));
       return cloud ? {status: 200, data: cloud} : {status: 2001, data: null};
     }
@@ -107,7 +108,7 @@ async function fixture(t) {
     const pool = new pg.Pool({connectionString, max: 2, connectionTimeoutMillis: 5000, options: `-c search_path=${schema}`});
     pools.push(pool);
     const storage = await createPostgresStorage({pool, clock}); storages.push(storage);
-    const store = createProgressStore({storage, upstream, fetcher, clock}); stores.push(store);
+    const store = createProgressStore({storage, upstream, fetcher, clock, cloudReadOnly}); stores.push(store);
     const server = createApp({upstream, progressStore: store, bookLoader: async () => WORDS, backgroundSync: true, clock, publicOrigin: '', trustProxy: false});
     servers.push(server);
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
@@ -127,6 +128,50 @@ async function fixture(t) {
   }
   return {state, storages, stores, servers, pool: pools[0], openBrowser, seedCloud, advance: milliseconds => { state.now += milliseconds; }};
 }
+
+test('read-only cloud imports once then validates answers and restores solely from PostgreSQL', {skip: !process.env.TEST_DATABASE_URL, timeout: 60000}, async t => {
+  const h = await fixture(t, true);
+  const remote = emptySnapshot('readonly', 3); remote.learned_words = ['native-a'];
+  const cloud = h.seedCloud('A', 'readonly', remote);
+  const left = h.openBrowser(0); await left.login('A');
+  const imported = await left.action('readonly', 'state');
+  assert.equal(imported.status, 200); assert.equal(imported.cloudReadOnly, true);
+  assert.equal(imported.backgroundSync, false); assert.equal(imported.sync, null);
+  assert.deepEqual((await h.stores[1].load('A', 'readonly')).snapshot, remote);
+  const archives = (await h.pool.query('SELECT raw_zip FROM rootwords_backups WHERE account_key = $1 AND book_id = $2', [hash('A'), 'readonly'])).rows;
+  assert.equal(archives.length, 1); assert.deepEqual(archives[0].raw_zip, cloud.zip);
+  const next = await left.action('readonly', 'next', {revision: imported.revision, mode: 'new'});
+  assert.equal(next.status, 200); assert.equal(next.learning.current.wordId, 'native-z');
+  const answered = await left.action('readonly', 'answer', {revision: next.revision, wordId: 'native-z', type: next.learning.current.type, known: true});
+  assert.equal(answered.status, 200); assert.equal(answered.learning.todayLearned, 1);
+  assert.equal((await left.action('readonly', 'answer', {revision: next.revision, wordId: 'native-z', type: next.learning.current.type, known: true})).status, 409);
+  const local = await h.stores[1].load('A', 'readonly');
+  await h.stores[1].setSyncStatus('A', 'readonly', {state: 'error', message: 'old upload failed'});
+  h.seedCloud('A', 'readonly', emptySnapshot('readonly', 99)); h.state.failCloud = true;
+  const calls = h.state.apiCalls.length;
+  left.close();
+  const right = h.openBrowser(1); await right.login('A');
+  const restored = await right.action('readonly', 'state');
+  assert.equal(restored.status, 200); assert.equal(restored.sync, null);
+  assert.deepEqual(restored.learning, answered.learning); assert.equal(restored.revision, local.revision);
+  const legacySync = await right.action('readonly', 'sync', {resolve: 'cloud', revision: local.revision, force: true});
+  assert.equal(legacySync.status, 200); assert.deepEqual(legacySync.learning, restored.learning);
+  h.advance(600001); await h.servers[1].syncWorker.tick();
+  assert.equal(h.state.apiCalls.length, calls);
+  assert.equal(h.state.uploads.length, 0); assert.equal(h.state.registrations.length, 0);
+  assert.deepEqual(await h.stores[0].load('A', 'readonly'), local);
+  const save = h.storages[1].save; h.storages[1].save = async () => {throw new Error('fixture disk failure');};
+  try { assert.equal((await right.action('readonly', 'plan', {revision: local.revision, dailyNum: 8})).status, 500); }
+  finally { h.storages[1].save = save; }
+  assert.deepEqual(await h.stores[0].load('A', 'readonly'), local);
+  await right.login('B');
+  const other = await right.action('readonly', 'state');
+  assert.equal(other.status, 200); assert.equal(other.learning.todayLearned, 0);
+  await right.login('A');
+  assert.equal((await right.action('readonly', 'state')).learning.todayLearned, 1);
+  assert.deepEqual(await h.stores[0].load('A', 'readonly'), local);
+  assert.equal(h.state.uploads.length, 0); assert.equal(h.state.registrations.length, 0);
+});
 
 test('PostgreSQL learning survives browser disconnects and synchronizes across real server instances', {skip: !process.env.TEST_DATABASE_URL, timeout: 60000}, async t => {
   const h = await fixture(t);

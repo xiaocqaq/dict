@@ -43,7 +43,7 @@ async function fixture(t, backend, direction = 'upload') {
     entered.resolve(); await gate.promise;
     return new Response(init.method === 'GET' ? encodeSnapshot(remote) : '');
   };
-  const store = createProgressStore({directory, storage, upstream, fetcher, clock: () => ++now});
+  const store = createProgressStore({directory, storage, upstream, fetcher, clock: () => ++now, cloudReadOnly: false});
   const snapshot = emptySnapshot('book', 1); nextTask(snapshot, words, 'new', NOW);
   await store.withLock('A', 'book', () => store.save('A', 'book', {snapshot, lastAck: 0, dirty: direction === 'upload', revision: 2}));
   const server = createApp({upstream, progressStore: store, bookLoader: async () => words, clock: () => NOW});

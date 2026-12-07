@@ -10,7 +10,7 @@ import {
   useApp,
 } from "./shared.jsx";
 
-const SYNC_INTERVAL = 300000;
+const REFRESH_INTERVAL = 30000;
 const REQUEST_TIMEOUT = 90000;
 const MODES = [
   {
@@ -47,29 +47,12 @@ const TYPES = {
 const INITIAL = {
   daily: null,
   busy: false,
-  conflict: false,
   focus: false,
   turn: 0,
   mode: "new",
   error: null,
   status: "等待加载",
 };
-
-function syncLabel(result) {
-  const state = result.sync?.state;
-  if (state === 'conflict') return '手机/云端和网页都有更新，请选择一份进度；两份已保留。';
-  if (state === 'auth_required') return '后台同步已暂停，请重新登录；服务器上的学习进度已保留。';
-  if (state === 'permission_required') return result.sync.message || '原服务未授权同步，请检查账号权限；学习进度已保留。';
-  if (state === 'error') return `后台同步失败，服务器进度已保留并会重试${result.sync.message ? `：${result.sync.message}` : ''}`;
-  if (state === 'syncing') return '已保存服务器进度 · 后台正在同步手机/云端…';
-  if (result.dirty) return result.backgroundSync ? '已保存服务器进度 · 后台将在五分钟内同步' : '已保存网页进度 · 待上传手机/云端';
-  if (!result.lastAck) return "网页进度已读取 · 云端尚无确认记录";
-  const raw = Number(result.lastAck);
-  const date = new Date(
-    Number.isFinite(raw) ? (raw < 1e12 ? raw * 1000 : raw) : result.lastAck,
-  );
-  return `云端已确认${Number.isFinite(date.getTime()) ? ` · ${date.toLocaleString("zh-CN")}` : ""}`;
-}
 
 function validate(result) {
   if (
@@ -102,12 +85,17 @@ function useDaily(bookId, enabled) {
       validate(result);
       const previous = store.current.value;
       const stage = result.learning.current?.stage;
-      const sameQuestion = params.passive && previous.daily?.learning?.current?.wordId === result.learning.current?.wordId && previous.daily?.learning?.current?.type === result.learning.current?.type && previous.daily?.learning?.date === result.learning.date;
+      const sameQuestion =
+        action === "state" &&
+        previous.daily?.learning?.current?.wordId ===
+          result.learning.current?.wordId &&
+        previous.daily?.learning?.current?.type === result.learning.current?.type &&
+        previous.daily?.learning?.date === result.learning.date;
       patch({
         daily: result,
-        conflict: result.sync?.state === 'conflict',
-        error: null,
-        status: syncLabel(result),
+        error: params.passive ? previous.error : null,
+        status:
+          action === "state" ? "已读取本机学习进度" : "学习进度已保存到本机",
         mode:
           STAGES[stage] ||
           (["new", "review", "summary"].includes(stage)
@@ -140,11 +128,6 @@ function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
     async (name, params = {}) => {
       const current = store.current;
       if (!enabled || !current.mounted || current.locked) return false;
-      if (
-        current.value.conflict &&
-        (name !== "sync" || !["local", "cloud"].includes(params.resolve))
-      )
-        return false;
       if (name !== "state" && !current.value.daily) return false;
       current.locked = true;
       const generation = current.generation;
@@ -158,19 +141,18 @@ function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
         );
       patch({
         busy: true,
-        error: null,
-        status:
-          name === "sync"
-            ? "正在与手机/云端同步…"
-            : name === "answer"
-              ? "正在保存回答…"
-              : "正在载入学习进度…",
+        ...(params.passive
+          ? {}
+          : {
+              error: null,
+              status:
+                name === "answer" ? "正在保存回答…" : "正在载入学习进度…",
+            }),
       });
       try {
         const result = await request({
           action: name,
           revision: current.value.daily?.revision,
-          ...(name === "sync" ? { resolve: "" } : {}),
           ...params,
         });
         if (!isCurrent()) return false;
@@ -178,21 +160,14 @@ function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
         return true;
       } catch (error) {
         if (!isCurrent()) return false;
-        if (name === "sync" && error.conflict) {
-          patch({
-            conflict: true,
-            status: `手机/云端和网页进度都有更新，请手动选择。另一份会保留备份。${error.message ? ` ${error.message}` : ""}`,
-          });
-        } else if (error.status === 409) {
+        if (error.status === 409) {
           patch({ status: "进度已被其他页面更新，正在重新读取…" });
           try {
             const result = await request({ action: "state" });
             if (!isCurrent()) return false;
             apply(result, "state", {});
             patch({
-              status: result.sync?.state === "conflict"
-                ? syncLabel(result)
-                : "进度已重新读取，请确认当前任务后再操作。",
+              status: "进度已重新读取，请确认当前任务后再操作。",
             });
           } catch (refreshError) {
             if (isCurrent())
@@ -204,7 +179,7 @@ function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
         } else {
           patch({
             error,
-            status: `${name === "sync" ? "同步失败，网页进度已保留，可继续学习" : "操作未完成"}：${error.message}`,
+            status: `操作未完成：${error.message}`,
           });
         }
         return false;
@@ -221,20 +196,14 @@ function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
 
 function useDailyLifecycle({ enabled, store, patch, action }) {
   const refresh = useCallback(() => {
-    if (enabled && navigator.onLine !== false && document.visibilityState !== "hidden" && !store.current.value.conflict) return action("state", {passive: true});
-    return false;
-  }, [action, enabled, store]);
-  const autoSync = useCallback(() => {
     if (
-      store.current.value.daily &&
-      !store.current.value.conflict &&
-      !['auth_required', 'permission_required'].includes(store.current.value.daily?.sync?.state) &&
+      enabled &&
       navigator.onLine !== false &&
       document.visibilityState !== "hidden"
     )
-      return action("sync");
+      return action("state", { passive: true });
     return false;
-  }, [action, store]);
+  }, [action, enabled]);
   useEffect(() => {
     const current = store.current;
     current.mounted = true;
@@ -243,37 +212,26 @@ function useDailyLifecycle({ enabled, store, patch, action }) {
     patch(INITIAL);
     const generation = current.generation;
     if (enabled)
-      void Promise.resolve()
-        .then(() => {
-          if (!current.mounted || current.generation !== generation)
-            return false;
-          return action("state");
-        })
-        .then((loaded) => {
-          if (loaded && current.mounted && current.generation === generation)
-            void autoSync();
-        });
-    const timer = enabled ? window.setInterval(() => {
-      if (store.current.value.daily?.backgroundSync) void refresh();
-      else void autoSync();
-    }, SYNC_INTERVAL) : null;
-    const statusTimer = enabled ? window.setInterval(() => {
-      if (store.current.value.daily?.backgroundSync) void refresh();
-    }, 30000) : null;
+      void Promise.resolve().then(() => {
+        if (!current.mounted || current.generation !== generation) return false;
+        return action("state");
+      });
+    const timer = enabled
+      ? window.setInterval(() => void refresh(), REFRESH_INTERVAL)
+      : null;
     const onVisible = () => {
-      if (document.visibilityState === "visible") void autoSync();
+      if (document.visibilityState === "visible") void refresh();
     };
-    window.addEventListener("online", autoSync);
+    window.addEventListener("online", refresh);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       current.mounted = false;
       current.generation++;
       window.clearInterval(timer);
-      window.clearInterval(statusTimer);
-      window.removeEventListener("online", autoSync);
+      window.removeEventListener("online", refresh);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [action, autoSync, enabled, patch, refresh, store]);
+  }, [action, enabled, patch, refresh, store]);
 }
 
 function Plan({ dailyNum, disabled, action }) {
@@ -337,7 +295,7 @@ function Question({
   if (!word || !text(word.word))
     return (
       <ErrorState
-        error={new Error("当前词条数据缺失，请同步或重新读取进度。")}
+        error={new Error("当前词条数据缺失，请重新读取进度。")}
       />
     );
   const meaning =
@@ -472,13 +430,13 @@ function Question({
                 </div>
               ) : (
                 <p className="notice">
-                  当前练习缺少选项，无法提交答案。请同步后恢复练习；原任务会保留。
+                  当前练习缺少选项，无法提交答案。请重新读取进度后恢复练习；原任务会保留。
                 </p>
               )}
             </>
           ) : (
             <p className="notice">
-              暂不支持此练习类型，原任务已保留。请稍后同步恢复。
+              暂不支持此练习类型，原任务已保留。请稍后重新读取进度。
             </p>
           )}
         </div>
@@ -553,6 +511,9 @@ function Dashboard({ learning, view, action, disabled, studying }) {
         ))}
       </div>
       <Plan dailyNum={learning?.dailyNum} disabled={disabled} action={action} />
+      <p id="daily-save-status" className="muted" role="status" aria-live="polite">
+        {view.status}
+      </p>
     </div>
   );
 }
@@ -562,8 +523,8 @@ function DailyBook({ active, bookId }) {
   const { view, action, focus } = useDaily(bookId, !!(ready && user && bookId));
   const learning = view.daily?.learning;
   const current = learning?.current;
-  const studying = !!(current && view.focus && !view.conflict);
-  const disabled = view.busy || view.conflict || !learning;
+  const studying = !!(current && view.focus);
+  const disabled = view.busy || !learning;
   const shelf = (
     <a
       href="#books"
@@ -611,30 +572,6 @@ function DailyBook({ active, bookId }) {
         error={view.error || new Error("暂时无法读取学习进度。")}
         retry={() => action("state")}
       />
-    );
-  else if (view.conflict)
-    content = (
-      <div className="daily-card">
-        <p>手机/云端和网页都有更新。明确选择一份进度继续，另一份会保留备份。</p>
-        <div className="daily-conflict">
-          <button
-            type="button"
-            disabled={view.busy}
-            data-daily-resolve="cloud"
-            onClick={() => action("sync", { resolve: "cloud" })}
-          >
-            采用手机/云端进度
-          </button>
-          <button
-            type="button"
-            disabled={view.busy}
-            data-daily-resolve="local"
-            onClick={() => action("sync", { resolve: "local" })}
-          >
-            采用网页进度
-          </button>
-        </div>
-      </div>
     );
   else if (!studying)
     content = (
@@ -712,22 +649,18 @@ function DailyBook({ active, bookId }) {
         disabled={disabled}
         studying={studying}
       />
-      <div
-        className={`sync-strip${view.error || view.conflict || ['auth_required', 'permission_required', 'error'].includes(view.daily?.sync?.state) ? ' sync-warning' : ''}`}
-      >
-        <p id="daily-sync-status" role="status" aria-live="polite">
-          {view.status}
-        </p>
-        {view.daily?.sync?.state === 'auth_required' && <button type="button" onClick={openAccount}>重新登录</button>}
-        <button
-          id="daily-sync"
-          type="button"
-          disabled={disabled}
-          onClick={() => action("sync")}
-        >
-          {view.busy ? "正在处理…" : "同步手机/云端"}
-        </button>
-      </div>
+      {view.error && learning && (
+        <div id="daily-error" className="error-state" role="alert">
+          <p>操作未完成：{view.error.message}</p>
+          <button
+            type="button"
+            disabled={view.busy}
+            onClick={() => action("state")}
+          >
+            重新读取进度
+          </button>
+        </div>
+      )}
 
       <div id="daily-content" aria-busy={view.busy}>
         {content}

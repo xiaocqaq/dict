@@ -6,10 +6,12 @@ import {createApp} from '../server.mjs';
 import {createProgressStore} from '../progress.mjs';
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const directory = await mkdtemp(join(tmpdir(), 'browser-background-'));
+const upstreamWrites = [];
 const upstream = async (path, params) => {
   if (path === '/app/login/login') return {status: 200, data: {id: 'background-fixture', nickname: '后台测试', token: 'fixture'}};
   if (path.endsWith('/userBooks')) return {status: 200, data: [{id: 'book', name: '后台测试词书', word_count: 2, pay_status: 0}]};
   if (path.endsWith('/getBookCloudData')) return {status: 200, data: null};
+  if (path.endsWith('/addBookData')) upstreamWrites.push(params);
   return {status: 200, data: []};
 };
 const store = createProgressStore({directory, upstream});
@@ -20,50 +22,85 @@ try {
   const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.clock.install();
-  let state = 'pending'; let stateReads = 0; let syncCalls = 0; let rejectAnswer = false;
+  let legacyState = null; let legacyBackgroundSync = true; let stateReads = 0; let answerFailure = 0;
+  const actions = [];
   await page.route('**/api/learning', async route => {
     const action = route.request().postDataJSON().action;
-    if (action === 'answer' && rejectAnswer) return route.fulfill({status: 409, contentType: 'application/json', body: JSON.stringify({msg: '进度已更新'})});
-    if (action === 'sync') syncCalls++;
+    actions.push(action);
+    if (action === 'sync') return route.fulfill({status: 500, contentType: 'application/json', body: JSON.stringify({msg: '不应请求上传'})});
+    if (action === 'answer' && answerFailure) {
+      const status = answerFailure; answerFailure = 0;
+      return route.fulfill({status, contentType: 'application/json', body: JSON.stringify({msg: status === 409 ? '进度已更新' : '本机保存失败，请重新读取进度。'})});
+    }
     if (action === 'state') stateReads++;
     const response = await route.fetch();
     const result = await response.json();
-    result.backgroundSync = true; result.storage = 'postgres';
-    result.sync = {state, message: state === 'error' ? '测试断网' : ''};
+    result.storage = 'postgres';
+    result.cloudReadOnly = legacyState === null ? true : undefined;
+    result.backgroundSync = legacyState === null ? false : legacyBackgroundSync;
+    result.sync = legacyState === null ? null : {state: legacyState, message: '旧版同步状态，不应阻塞学习'};
     await route.fulfill({response, json: result});
   });
+  const stateResponse = () => page.waitForResponse(response => response.url().endsWith('/api/learning') && response.request().postDataJSON().action === 'state');
+  const settled = () => page.waitForFunction(() => document.querySelector('#daily-content')?.getAttribute('aria-busy') === 'false');
+  async function refresh(trigger = () => page.clock.fastForward(30001)) {
+    const before = stateReads; const response = stateResponse();
+    await trigger(); await response; await settled();
+    assert.ok(stateReads > before, 'refresh reads persisted local state');
+  }
+  async function unchangedQuestion() {
+    assert.equal(await page.locator('[data-preserved-probe=yes]').count(), 1, 'state refresh preserves the revealed question component');
+    assert.equal(await page.getByRole('button', {name: '显示释义', exact: true}).count(), 0);
+    assert.equal(await page.getByRole('button', {name: '不熟，再巩固', exact: true}).isEnabled(), true, 'local study remains available');
+    assert.equal(await page.locator('.sync-strip, #daily-sync, [data-daily-resolve]').count(), 0, 'no upload controls or cloud conflict warning');
+  }
   await page.goto(`http://127.0.0.1:${server.address().port}`, {waitUntil: 'networkidle'});
   await page.locator('#account-button').click();
   await page.locator('#login-phone').fill('13800000000'); await page.locator('#login-password').fill('fixture'); await page.locator('#login-submit').click();
   await page.waitForFunction(() => document.querySelector('#account-label').textContent === '后台测试');
   await page.locator('[data-view=books]').click(); await page.locator('[data-book-source=shelf]').click();
   await page.getByRole('button', {name: '开始学习', exact: true}).click();
-  await page.waitForFunction(() => !document.querySelector('#daily-sync').disabled);
+  await page.locator('[data-daily-mode=new]:enabled').waitFor();
   await page.locator('[data-daily-mode=new]').click(); await page.getByRole('button', {name: '显示释义', exact: true}).click();
   await page.getByRole('button', {name: '不熟，再巩固', exact: true}).waitFor();
   await page.locator('[data-question-heading]').evaluate(node => { node.dataset.preservedProbe = 'yes'; });
-  async function refresh() {
-    const before = stateReads; await page.clock.fastForward(30001);
-    await page.waitForFunction(() => !document.querySelector('#daily-sync').disabled);
-    await page.locator('#daily-sync-status').filter({hasText: state === 'error' ? '测试断网' : state === 'auth_required' ? '重新登录' : '后台将在五分钟内同步'}).waitFor();
-    assert.ok(stateReads > before, 'background timer reads persisted state');
+  await refresh(); await unchangedQuestion();
+  for (const state of ['error', 'auth_required', 'permission_required', 'conflict']) {
+    legacyState = state; legacyBackgroundSync = state !== 'conflict';
+    await refresh(); await unchangedQuestion();
+    assert.equal(await page.getByText('旧版同步状态，不应阻塞学习', {exact: true}).count(), 0);
   }
-  await refresh();
-  assert.equal(await page.locator('[data-preserved-probe=yes]').count(), 1, 'passive refresh preserves the revealed question component');
-  assert.equal(await page.getByRole('button', {name: '显示释义', exact: true}).count(), 0);
-  state = 'error'; await refresh(); assert.match(await page.locator('#daily-sync-status').innerText(), /服务器进度已保留并会重试/);
-  state = 'auth_required'; await refresh(); await page.getByRole('button', {name: '重新登录', exact: true}).waitFor();
-  const before = syncCalls; await page.clock.fastForward(300001);
-  await page.waitForFunction(() => !document.querySelector('#daily-sync').disabled);
-  assert.equal(syncCalls, before, 'server background mode never submits client timed uploads, including expired credentials');
-  state = 'conflict'; rejectAnswer = true;
+  await refresh(() => page.clock.fastForward(300001)); await unchangedQuestion();
+  await refresh(() => page.evaluate(() => window.dispatchEvent(new Event('online'))));
+  await refresh(() => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))));
+  await unchangedQuestion();
+  answerFailure = 503;
   await page.getByRole('button', {name: '不熟，再巩固', exact: true}).click();
-  await page.getByRole('button', {name: '采用手机/云端进度', exact: true}).waitFor();
-  await page.getByRole('button', {name: '采用网页进度', exact: true}).waitFor();
-  assert.match(await page.locator('#daily-sync-status').innerText(), /两份已保留/);
+  await page.locator('#daily-error').filter({hasText: '本机保存失败'}).waitFor();
+  await settled(); await unchangedQuestion();
+  await refresh();
+  assert.match(await page.locator('#daily-error').innerText(), /本机保存失败/, 'passive refresh does not hide a failed answer');
+  const reread = stateResponse();
+  await page.getByRole('button', {name: '重新读取进度', exact: true}).click();
+  await reread; await settled();
+  assert.equal(await page.locator('#daily-error').count(), 0, 'explicit reread clears the failure');
+  await unchangedQuestion();
+  answerFailure = 409;
+  const concurrentRefresh = stateResponse();
+  await page.getByRole('button', {name: '不熟，再巩固', exact: true}).click();
+  await concurrentRefresh; await settled(); await unchangedQuestion();
+  assert.equal(await page.locator('#daily-error').count(), 0, '409 rereads current local progress without cloud conflict choices');
+  await mkdir('artifacts', {recursive: true}); await page.screenshot({path: 'artifacts/react-readonly-learning.png', fullPage: true});
+  const savedAnswer = page.waitForResponse(response => response.url().endsWith('/api/learning') && response.request().postDataJSON().action === 'answer' && response.status() === 200);
+  await page.getByRole('button', {name: '不熟，再巩固', exact: true}).click();
+  await savedAnswer; await settled();
+  await page.locator('#daily-save-status').waitFor();
+  assert.match(await page.locator('#daily-save-status').innerText(), /已保存到本机/);
+  assert.equal(actions.filter(action => action === 'answer').length, 3);
+  assert.equal(actions.includes('sync'), false, 'initial load, timers, online, visibility and legacy responses never submit sync');
+  assert.deepEqual(upstreamWrites, [], 'local answers never upload cloud progress');
   assert.deepEqual(errors, []);
-  await mkdir('artifacts', {recursive: true}); await page.screenshot({path: 'artifacts/react-background-conflict.png', fullPage: true});
-  console.log('BACKGROUND UI PASS: passive refresh preserves reveal; persisted retry/auth states; no client timed upload; stale answer refresh retains cloud conflict choices');
+  console.log('READONLY UI PASS: no sync requests or warning strip; legacy sync failures/conflicts do not block study; timer/online/visibility and 409 refresh preserve reveal; answer save failure stays visible until reread; local saving continues');
 } finally {
   await browser.close(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true, force: true});
 }

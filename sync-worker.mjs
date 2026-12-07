@@ -10,6 +10,7 @@ export function syncFailure(error, previous = {}, now = Date.now()) {
 export function createSyncWorker({store, getSessions, clock = Date.now, intervalMs = 300000, sessionTtl = 43200000, onError = () => {}}) {
   let running; let timer;
   async function run() {
+    if (store.cloudReadOnly) return;
     const accounts = new Map();
     for (const session of getSessions()) {
       if (!session.user || session.syncPaused || clock() - session.lastSeen >= sessionTtl) continue;
