@@ -184,7 +184,7 @@ function renderDaily() {
     const box=node('div','daily-ready');const copy=node('div');copy.append(node('strong','',current?'继续上次的练习':learning.newRemaining||learning.reviewDue?'准备好，开始今天的学习':'今日计划已完成'),node('p','muted',current?'当前题目已保存。完成本批练习后，可以切换任务。':learning.newRemaining||learning.reviewDue?'选择上方任务，每次专注一个单词。':'可以巩固错题，或明天继续。'));box.append(copy);
     if(current)box.append(button('继续学习',()=>{state.dailyFocus=true;renderDaily();window.scrollTo({top:0,behavior:'instant'});},'primary'));el.append(box);dailyControls();return;
   }
-  const word = current.word; const card = node('div','daily-card'); el.append(card);
+  const word = current.word; const layout = node('div','daily-card compact-study'); const card = node('div','study-question'); layout.append(card); el.append(layout);
   const labels = {RECOLLECT:'回想词义',SPELL:'拼写单词',SELECT_CHINESE:'选择释义',SELECT_WORD:'选择单词',VOICE:'听音选词'}; card.append(node('span','tag',`${learning.date} · ${{new:'新词',review:'复习',summary:'错题'}[state.dailyMode] || '学习'} · ${labels[current.type] || current.type}`));
   if (!word || !text(word.word)) { card.append(node('p','','当前词条数据缺失，请同步或重新载入。')); dailyControls(); return; }
   const meaning = text(field(word,'full_meaning','fullMeaning','trs','meaning')) || '暂无释义';
@@ -201,10 +201,17 @@ function renderDaily() {
     if (!choices.length) card.append(node('p','notice','当前练习缺少选项，无法提交答案。请同步后恢复练习；原任务会保留。'));
     else { const options = node('div','daily-choices'); choices.forEach(choice => options.append(button(current.type === 'SELECT_CHINESE' ? text(choice.meaning) : text(choice.word),() => answerDaily(undefined,{selectedWordId:choice.wordId})))); card.append(options); }
   } else card.append(node('p','notice','暂不支持此练习类型，原任务已保留。请稍后同步恢复。'));
+  const extra = node('aside','study-reference'); extra.setAttribute('aria-label','单词解析');
   if (state.dailyRevealed && current.type==='RECOLLECT') {
-    const extra=node('div','study-extras');for(const [label,value] of [['词根',word.rootvariant],['词源',word.etymology_trans||word.etymology]])if(text(value)){const section=node('details');section.append(node('summary','',label),node('p','',text(value)));extra.append(section);}if(extra.childNodes.length)card.append(extra);
+    layout.classList.add('has-reference');
+    extra.append(node('h3','','单词解析'));
+    for(const [label,value] of [['核心词义',word.key_meaning],['词根',word.rootvariant],['词源',word.etymology_trans],['词源原文',word.etymology],['词汇分类',[word.classification_1,word.classification_2].filter(Boolean).join(' · ')]]) {
+      if(!text(value))continue;const section=node('section','reference-section');section.append(node('h4','',label),node('p','',text(value)));extra.append(section);
+    }
+    if(extra.children.length===1)extra.append(node('p','muted','此词书未附词根词源解析，可打开完整词条查看构词与例句。'));
+    layout.append(extra);
   }
-  const details = node('div','daily-card-actions study-details'); details.append(button('查看详解 · 词根与构词',() => openWord({...word,book_id:state.dailyBook.id}),'small-link')); card.append(details); dailyControls();
+  const details = node('div','daily-card-actions study-details'); details.append(button('查看详解 · 词根与构词',() => openWord({...word,book_id:state.dailyBook.id}),'small-link')); (layout.classList.contains('has-reference')?extra:card).append(details); dailyControls();
 }
 async function answerDaily(known, extra = {}) {
   const current = state.daily?.learning?.current; if (!current || state.dailyBusy || state.dailyConflict) return;
