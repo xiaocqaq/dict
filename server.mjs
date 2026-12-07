@@ -10,7 +10,7 @@ import {createProgressStore} from './progress.mjs';
 import {getLearningState, nextTask, answerTask, updatePlan} from './learning.mjs';
 
 const SESSION_TTL = 12 * 60 * 60 * 1000;
-const staticFiles = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/index.html', ['index.html', 'text/html; charset=utf-8']], ['/styles.css', ['styles.css', 'text/css; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8']]]);
+const staticFiles = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/index.html', ['index.html', 'text/html; charset=utf-8']]]);
 
 async function readJson(req) {
   if ((req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') throw new ApiError('请求必须使用 JSON', 415);
@@ -78,9 +78,12 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
       const url = new URL(req.url, 'http://localhost');
       if (!url.pathname.startsWith('/api/')) {
         if (!['GET', 'HEAD'].includes(req.method)) throw new ApiError('不支持的请求方法', 405);
-        const entry = staticFiles.get(url.pathname);
+        const asset = new RegExp('^/assets/[A-Za-z0-9_-]+[.](js|css)$').exec(url.pathname);
+        const entry = staticFiles.get(url.pathname) || (asset ? [url.pathname.slice(1), asset[1] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null);
         if (!entry) throw new ApiError('页面不存在', 404);
-        const body = await readFile(new URL(`./public/${entry[0]}`, import.meta.url));
+        let body;
+        try { body = await readFile(new URL(`./dist/${entry[0]}`, import.meta.url)); }
+        catch (error) { if (error.code === 'ENOENT') throw new ApiError('页面不存在', 404); throw error; }
         res.writeHead(200, {'Content-Type': entry[1]}); res.end(req.method === 'HEAD' ? undefined : body); return;
       }
       const ip = clientIp(req);
