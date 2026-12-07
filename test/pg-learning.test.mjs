@@ -71,7 +71,10 @@ async function fixture(t) {
     if (path === '/app/login/login') return {status: 200, data: {id: params.password, token: `test-token-${params.password}`}};
     const id = session.user.id; const bookId = params.book_id;
     state.apiCalls.push({path, id, bookId});
-    if (path === '/app/bookShelf/getBookCloudData') return {status: 200, data: state.cloud.get(identity(id, bookId)) || null};
+    if (path === '/app/bookShelf/getBookCloudData') {
+      const cloud = state.cloud.get(identity(id, bookId));
+      return cloud ? {status: 200, data: cloud} : {status: 2001, data: null};
+    }
     assert.equal(path, '/app/bookShelf/addBookData');
     assert.equal(params.source, '1'); assert.equal(params.version, 1);
     assert.ok(state.objects.has(params.path));
@@ -233,6 +236,19 @@ test('PostgreSQL learning survives browser disconnects and synchronizes across r
     const reopened = h.openBrowser(1); await reopened.login('A');
     const restored = await reopened.action('conflict', 'state');
     assert.equal(restored.dirty, true); assert.equal(restored.sync.state, 'conflict'); reopened.close();
+  });
+
+  await t.test('manual HTTP synchronization uploads a new book when native cloud metadata returns 2001', async () => {
+    const client = h.openBrowser(0); await client.login('A');
+    const planned = await client.action('manual-first-sync', 'plan', {revision: 0, dailyNum: 3});
+    assert.equal(planned.status, 200); assert.equal(planned.dirty, true);
+    const result = await client.action('manual-first-sync', 'sync', {revision: planned.revision});
+    assert.equal(result.status, 200); assert.equal(result.dirty, false);
+    assert.equal(result.sync.state, 'synced');
+    const saved = await h.stores[1].load('A', 'manual-first-sync');
+    assert.equal(saved.snapshot.config.daily_num, 3); assert.equal(saved.dirty, false);
+    assert.equal(h.state.registrations.filter(entry => entry.bookId === 'manual-first-sync').length, 1);
+    client.close();
   });
 
   await t.test('switching account in one browser isolates learning and synchronization status', async () => {

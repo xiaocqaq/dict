@@ -111,6 +111,8 @@ export function createProgressStore({directory = './data/progress', storage, ups
     let result;
     try { result = await upstream(path, params, session); }
     catch (error) { if (error instanceof ApiError) throw error; throw new ApiError('无法同步原服务，请稍后重试', 502); }
+    // APK BookCloudRepo: 2001 means NewAdded, not a failed synchronization.
+    if (path === '/app/bookShelf/getBookCloudData' && Number(result?.status) === 2001) return null;
     if (Number(result?.status) !== 200) throw new ApiError(Number(result?.status) === 1001 ? '登录已过期，请重新登录' : '原服务未确认进度同步', Number(result?.status) === 1001 ? 401 : 502);
     return result.data;
   }

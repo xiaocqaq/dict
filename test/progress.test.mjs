@@ -24,6 +24,7 @@ async function fixture(t, options = {}) {
   const upstream = async (path, params, auth) => {
     calls.push({kind: 'api', path, params, auth});
     if (state.apiError) return {status: state.apiError};
+    if (path.endsWith('/getBookCloudData') && state.cloudStatus) return {status: state.cloudStatus, msg: '暂无云端数据', data: null};
     if (path.endsWith('/getBookCloudData')) return {status: 200, data: calls.filter(c => c.path === path).length > 1 && Object.hasOwn(state, 'secondCloud') ? state.secondCloud : state.cloud};
     assert.equal(path, '/app/bookShelf/addBookData');
     return {status: state.addStatus || 200, data: {lastSyncTime: state.ack}};
@@ -47,6 +48,24 @@ async function fixture(t, options = {}) {
   };
   return {store, state, directory, calls, files};
 }
+
+test('native status 2001 reads a new book without cloud progress', async t => {
+  const {store, calls} = await fixture(t, {cloudStatus: 2001}); const local = record(false);
+  assert.deepEqual(await store.synchronize(session, 'book'), {...local, revision: 0});
+  assert.equal((await store.syncStatus(42, 'book')).state, 'synced');
+  assert.equal(calls.filter(call => call.kind === 'fetch').length, 0);
+});
+
+test('native status 2001 permits the first dirty snapshot upload', async t => {
+  const {store, calls} = await fixture(t, {cloudStatus: '2001'}); const local = record();
+  await store.save(42, 'book', local);
+  const saved = await store.synchronize(session, 'book');
+  assert.equal(saved.dirty, false); assert.equal(saved.lastAck, 1800000000);
+  const put = calls.find(call => call.init?.method === 'PUT');
+  assert.deepEqual(decodeSnapshot(put.init.body, 'book'), local.snapshot);
+  assert.equal(calls.at(-1).path, '/app/bookShelf/addBookData');
+  assert.equal((await store.syncStatus(42, 'book')).state, 'synced');
+});
 
 test('store isolates users and books with private atomic records and rejects damaged data', async t => {
   const {store, directory, files} = await fixture(t);
@@ -85,7 +104,7 @@ test('upload signs ZIP and registers only after PUT and recheck; credentials nev
   for (const secret of [sts.AccessKeyId, sts.AccessKeySecret, sts.SecurityToken, session.user.token, key]) assert.ok(!saved.includes(secret));
 });
 
-for (const failure of [{putStatus: 403}, {addStatus: 500}, {ack: null}, {ack: ' '}, {fetchError: true}, {sts: {...sts, Expiration: new Date(NOW - 1).toISOString()}}]) {
+for (const failure of [{putStatus: 403}, {addStatus: 500}, {addStatus: 2001}, {ack: null}, {ack: ' '}, {fetchError: true}, {sts: {...sts, Expiration: new Date(NOW - 1).toISOString()}}]) {
   test(`sync failure preserves dirty and lastAck: ${JSON.stringify(failure)}`, async t => {
     const {store} = await fixture(t, failure); const local = record(); local.lastAck = 1600000000;
     await assert.rejects(store.sync(session, 'book', local), status(502));
