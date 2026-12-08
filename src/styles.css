@@ -410,12 +410,15 @@ main:has(.daily-view.is-studying:not([hidden])) { padding-top: 16px; }
 .is-studying .daily-card.has-reference { padding: 0; border: 0; background: transparent; box-shadow: none; }
 .word-content-study { display: grid; gap: 16px; }
 .word-content-study .study-word-card, .study-related-card { padding: 26px 30px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); box-shadow: var(--shadow); }
+.study-related-card .word-link { font-size: 1.25rem; }
+.study-related-card .word-meaning { font-size: .875rem; }
 .word-content-study .word-content-header { padding-bottom: 20px; margin-bottom: 22px; }
 .is-studying .word-content-study .study-word { font-family: inherit; font-size: clamp(2.125rem,4vw,3.625rem); font-weight: 650; line-height: 1.1; }
 .is-studying .word-content-study .study-detail-grid { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 28px; }
 .is-studying .word-content-study .study-meanings { padding: 0; border: 0; }
 .is-studying .word-content-study .study-reference { padding: 0 0 0 24px; background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; }
 .is-studying .word-content-study .study-reference .study-full-section p, .word-content-study .root-facts, .word-content-study .root-chip, .word-content-study .meaning-type { font-size: 1rem; }
+.is-studying .word-content-study .root-chip { font-size: .875rem; }
 .word-content-study .root-facts > div { grid-template-columns: 4.5em minmax(0,1fr); gap: 12px; }
 .word-content-study .study-etymology { padding: 0; border: 0; }
 .is-studying .word-content-study .study-construction { margin-top: 18px; padding: 13px 15px; border: 0; border-radius: 12px; background: var(--tint); }
