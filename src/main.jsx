@@ -415,6 +415,7 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount, setD
       {detail && (
         <Dialog
           wide
+          titleHidden={detail.kind === "word"}
           title={
             text(
               detail.item.word ||
@@ -426,11 +427,14 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount, setD
           onClose={() => setDetail(null)}
         >
           {detail.kind === "word" ? (
-            <WordContent
-              key={detail.item.word}
-              word={detail.item}
-              bookId={detail.item.book_id || bookContext?.id || ""}
-            />
+            <div className="is-studying">
+              <WordContent
+                key={detail.item.word}
+                word={detail.item}
+                bookId={detail.item.book_id || bookContext?.id || ""}
+                studyMode
+              />
+            </div>
           ) : (
             <RootContent
               key={JSON.stringify(detail)}

@@ -14,7 +14,7 @@ import {
 } from "./shared.jsx";
 import { RelatedWords, useDictionaryData } from "./RootContent.jsx";
 
-const SENTENCE_SIZE = 10;
+const SENTENCE_SIZE = 5;
 const FORMS = [
   ["plural_form", "pluralForm", "复数"],
   ["thirdpersonsingular", "thirdPersonSingular", "第三人称单数"],

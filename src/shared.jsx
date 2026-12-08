@@ -143,7 +143,7 @@ export function VoiceButton({ word, type = 1, children }) {
     </button>
   );
 }
-export function Dialog({ title, onClose, children, wide = false }) {
+export function Dialog({ title, onClose, children, wide = false, titleHidden = false }) {
   const ref = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -163,8 +163,8 @@ export function Dialog({ title, onClose, children, wide = false }) {
       }}
       aria-labelledby="dialog-title"
     >
-      <header className="dialog-header">
-        <h2 id="dialog-title">{title}</h2>
+      <header className={`dialog-header${titleHidden ? " dialog-header-floating" : ""}`}>
+        <h2 id="dialog-title" className={titleHidden ? "sr-only" : undefined}>{title}</h2>
         <button type="button" aria-label="关闭弹窗" onClick={onClose}>
           ×
         </button>

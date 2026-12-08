@@ -205,6 +205,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .dialog-wide { width: min(1120px,calc(100% - 48px)); }
 .dialog::backdrop { background: #17171c66; }
 .dialog-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px; background: var(--card); border-bottom: 1px solid var(--line); }
+.dialog-header-floating { position: absolute; top: 12px; right: 16px; justify-content: flex-end; padding: 0; border: 0; background: transparent; }
 .dialog-header h2 { font-size: 1.125rem; margin: 0; }
 .dialog-header button { border: 0; background: var(--soft); min-width: 44px; padding: 0; border-radius: 50%; font-size: 24px; }
 .dialog-body { padding: 28px; }
