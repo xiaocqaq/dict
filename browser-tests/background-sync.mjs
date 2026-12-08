@@ -61,7 +61,7 @@ try {
   await page.locator('[data-view=books]').click(); await page.locator('[data-book-source=shelf]').click();
   await page.getByRole('button', {name: '开始学习', exact: true}).click();
   await page.locator('[data-daily-mode=new]:enabled').waitFor();
-  await page.locator('[data-daily-mode=new]').click(); await page.getByRole('button', {name: '显示释义', exact: true}).click();
+  await page.locator('[data-daily-mode=new]').click(); await page.getByRole('button', {name: '不熟，再巩固', exact: true}).click();
   await page.getByRole('button', {name: '不熟，再巩固', exact: true}).waitFor();
   await page.locator('.daily-card').evaluate(node => { node.dataset.preservedProbe = 'yes'; });
   await refresh(); await unchangedQuestion();

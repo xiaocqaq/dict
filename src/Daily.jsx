@@ -6,6 +6,7 @@ import {
   ErrorState,
   Loading,
   VoiceButton,
+  Pronunciation,
   field,
   text,
   useApp,
@@ -307,7 +308,7 @@ function Question({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => answer({ known: false })}
+        onClick={() => revealed ? answer({ known: false }) : setRevealed(true)}
       >
         不熟，再巩固
       </button>
@@ -346,37 +347,21 @@ function Question({
               <h2 className="study-word" translate="no">
                 {word.word}
               </h2>
-              <div className="study-voices" role="group" aria-label="单词发音">
-                <VoiceButton word={word.word} type={2} />
-                <VoiceButton word={word.word} type={1} />
-              </div>
             </>
           )}
         </div>
         {showWord && (
           <div className="study-heading-details">
-            <p className="phonetics">
-              {text(field(word, "soundmark", "uk", "us"))}
-            </p>
+            <Pronunciation word={word.word} uk={word.uk} us={word.us} soundmark={word.soundmark} />
           </div>
         )}
       </header>}
       {current.type === "RECOLLECT" ? (
         revealed ? (
-          <WordContent word={word} bookId={bookId} studyMode>
-            {controls}
-          </WordContent>
+          <WordContent word={word} bookId={bookId} studyMode />
         ) : (
           <div className="study-question">
             <p className="recall-prompt">先想一想，这个单词是什么意思？</p>
-            <button
-              type="button"
-              className="primary reveal-answer"
-              disabled={disabled}
-              onClick={() => setRevealed(true)}
-            >
-              显示释义
-            </button>
           </div>
         )
       ) : (
@@ -439,6 +424,7 @@ function Question({
           )}
         </div>
       )}
+      {current.type === "RECOLLECT" && controls}
     </article>
   );
 }

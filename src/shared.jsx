@@ -1,9 +1,35 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import Icon from "./Icon.jsx";
+import { text } from "./api.js";
 export { text, field, rows, hasMore } from "./api.js";
 export const AppContext = createContext(null);
 export function useApp() {
   return useContext(AppContext);
+}
+export function Pronunciation({ word, uk, us, soundmark }) {
+  let british = text(uk);
+  let american = text(us);
+  const combined = text(soundmark);
+  if (!british && !american) {
+    const pair = combined.match(/(?:英\s*)?([^·]+?)\s*·\s*(?:美\s*)?(.+)/);
+    if (pair) [british, american] = [pair[1].trim(), pair[2].trim()];
+  }
+  return (
+    <p className="phonetics pronunciation-pair">
+      {british ? (
+        <>英 {british} <VoiceButton word={word} type={2} className="inline-voice-button" /></>
+      ) : combined}
+      {american ? (
+        <> · 美 {american} <VoiceButton word={word} type={1} className="inline-voice-button" /></>
+      ) : null}
+      {!british && !american && (
+        <>
+          <VoiceButton word={word} type={2} className="inline-voice-button" />
+          <VoiceButton word={word} type={1} className="inline-voice-button" />
+        </>
+      )}
+    </p>
+  );
 }
 export function Empty({ title, children, action }) {
   return (
@@ -100,7 +126,7 @@ export function WordCard({ item }) {
     </article>
   );
 }
-export function VoiceButton({ word, type = 1, children }) {
+export function VoiceButton({ word, type = 1, children, className }) {
   const { call, notify } = useApp();
   const [busy, setBusy] = useState(false);
   const audio = useRef(null);
@@ -115,7 +141,7 @@ export function VoiceButton({ word, type = 1, children }) {
   return (
     <button
       type="button"
-      className={children ? undefined : "voice-icon-button"}
+      className={children ? undefined : `voice-icon-button${className ? ` ${className}` : ""}`}
       aria-label={children ? undefined : `${type === 2 ? "英音" : "美音"}发音 ${word}`}
       title={children ? undefined : `${type === 2 ? "英音" : "美音"}发音`}
       aria-busy={busy}

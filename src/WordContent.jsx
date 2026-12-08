@@ -6,7 +6,7 @@ import {
   ErrorState,
   Pager,
   SaveButton,
-  VoiceButton,
+  Pronunciation,
   text,
   field,
   rows,
@@ -283,13 +283,6 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
       .join("\n");
   entry.trs =
     full || text(field(entry, "trs", "full_meaning", "fullMeaning", "meaning"));
-  const phonetics =
-    [
-      text(entry.uk) && `英 ${text(entry.uk)}`,
-      text(entry.us) && `美 ${text(entry.us)}`,
-    ]
-      .filter(Boolean)
-      .join(" · ") || text(entry.soundmark);
   return (
     <article className={`word-content${studyMode ? " word-content-study" : ""}`}>
       <div className={studyMode ? "study-word-card" : "word-detail-card"}>
@@ -303,14 +296,10 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
             <h2 className="study-word" translate="no">
               {word}
             </h2>
-            <div className="study-voices" role="group" aria-label="单词发音">
-              <VoiceButton word={word} type={2} />
-              <VoiceButton word={word} type={1} />
-            </div>
             <SaveButton item={entry} />
           </div>
           <div className="word-pronunciation study-heading-details">
-            {phonetics ? <p className="phonetics">{phonetics}</p> : null}
+            <Pronunciation word={word} uk={entry.uk} us={entry.us} soundmark={entry.soundmark} />
             {sessionMeta}
           </div>
         </div>
@@ -344,7 +333,6 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
             <h3><span className="section-number" aria-hidden="true">01</span>完整释义与词形</h3>
             <RequestStatus result={details} />
             <MeaningContent data={data} source={source} />
-            <div className="study-answer-actions">{children}</div>
           </section>
           <section
             className="study-full-section study-etymology"
@@ -378,7 +366,6 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
         <RequestStatus result={roots} />
         <RelatedContent data={roots.data} source={entry} bookId={bookId} />
       </section>}
-      {studyMode && <div className="study-answer-actions">{children}</div>}
       <p className="detail-notice">
         内容来自原词典。部分内容可能需要登录或原账号的会员权限。
       </p>

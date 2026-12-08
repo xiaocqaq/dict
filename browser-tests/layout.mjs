@@ -36,7 +36,7 @@ try{
   });
   await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'networkidle'});
   await page.getByRole('button',{name:'继续学习',exact:true}).click();
-  await page.getByRole('button',{name:'显示释义',exact:true}).click();
+  await page.getByRole('button',{name:'不熟，再巩固',exact:true}).click();
   const study=page.locator('#view-daily .word-content-study');await study.locator('.sentence').first().waitFor();await study.locator('.related-words .word-card').first().waitFor();
   async function checkLayout(scope,width){
     await page.setViewportSize({width,height:1000});

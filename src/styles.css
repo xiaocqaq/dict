@@ -367,7 +367,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
   .toast { left: 50%; bottom: calc(90px + env(safe-area-inset-bottom)); }
   footer { margin-top: 32px; font-size: .75rem; }
 }
-main:has(.daily-view.is-studying:not([hidden])) { padding-top: 16px; }
+main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 120px; }
 .is-studying .daily-card, .is-studying .daily-card.compact-study { padding: 20px; min-height: 0; }
 .is-studying .study-word { font-size: 2.5rem; margin: 8px 0; }
 .is-studying .word-content-header { gap: 12px; padding-bottom: 12px; margin-bottom: 12px; }
@@ -400,7 +400,7 @@ main:has(.daily-view.is-studying:not([hidden])) { padding-top: 16px; }
 .is-studying .related-section .word-card { padding: 10px 0; }
 .is-studying .detail-notice { padding-top: 12px; margin-top: 16px; }
 @media (max-width: 700px) {
-  main:has(.daily-view.is-studying:not([hidden])) { padding: 8px 16px 0; }
+  main:has(.daily-view.is-studying:not([hidden])) { padding: 8px 16px calc(150px + env(safe-area-inset-bottom)); }
   .is-studying .daily-card, .is-studying .daily-card.compact-study { padding: 4px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
   .is-studying .study-word { font-size: 2rem; }
   .is-studying .study-reference { padding: 12px; }
@@ -434,8 +434,12 @@ main:has(.daily-view.is-studying:not([hidden])) { padding-top: 16px; }
 .is-studying .word-content-study .sentence { margin: 0; }
 .is-studying .word-content-study .sentence p { font-size: 1rem; line-height: 1.6; }
 .is-studying .word-content-study .sentence p.muted { font-size: 1rem; }
-.is-studying .word-content-study .answer-actions { position: fixed; z-index: 15; right: 24px; bottom: 16px; margin: 0; padding: 0; border: 0; gap: 7px; }
-.word-content-study .answer-actions button { min-height: 32px; padding: 5px 11px; border-radius: 999px; font-size: .75rem; box-shadow: 0 5px 16px #1d3b2d24; }
+.is-studying .daily-card > .answer-actions { position: fixed; z-index: 15; left: 50%; bottom: 16px; transform: translateX(-50%); justify-content: center; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 0; border: 0; gap: 7px; }
+.is-studying .daily-card > .answer-actions button { flex: none; }
+.is-studying .daily-card > .answer-actions button { min-height: 32px; flex: none; padding: 5px 11px; border-radius: 999px; font-size: .75rem; box-shadow: 0 5px 16px #1d3b2d24; }
+.pronunciation-pair { display: flex; align-items: center; gap: 2px; }
+.inline-voice-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border-radius: 50%; }
+.inline-voice-button .nav-icon { width: 14px; height: 14px; }
 .word-content-study .detail-notice { margin: 0; padding-top: 0; border: 0; text-align: center; }
 .daily-view.is-studying:not([hidden]) { padding-bottom: 60px; }
 @media (max-width: 1050px) {
@@ -453,8 +457,8 @@ main:has(.daily-view.is-studying:not([hidden])) { padding-top: 16px; }
   .word-content-study .study-word-card, .word-content-study > .sentence-section, .study-related-card { padding: 22px 18px; }
   .word-content-study .study-word-line { column-gap: 4px; }
   .is-studying .word-content-study .study-word { font-size: 2.125rem; }
-  .is-studying .word-content-study .answer-actions { right: 10px; bottom: calc(84px + env(safe-area-inset-bottom)); }
-  .word-content-study .answer-actions button { min-height: 44px; flex: none; padding: 6px 12px; }
+  .is-studying .daily-card > .answer-actions { bottom: calc(84px + env(safe-area-inset-bottom)); }
+
 }
 @media (prefers-reduced-transparency: reduce) { .sidebar, .sidebar::after { background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; } }
 @media (prefers-contrast: more) { :root { --line: var(--muted); } .sidebar, .sidebar::after { background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; } }
