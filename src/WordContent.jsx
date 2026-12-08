@@ -263,7 +263,7 @@ function SentenceContent({ word, bookId, source }) {
   );
 }
 
-function WordBody({ source, word, bookId, children, headingAction, sessionMeta, studyMode }) {
+function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
   const details = useDictionaryData("wordDetails", { word, book_id: bookId });
   const roots = useDictionaryData("wordRoots", { word });
   const structure = useDictionaryData("wordStructure", { word });
@@ -295,12 +295,11 @@ function WordBody({ source, word, bookId, children, headingAction, sessionMeta, 
       <div className={studyMode ? "study-word-card" : "word-detail-card"}>
       <header
         className="word-content-header"
-        data-question-heading={headingAction ? "" : undefined}
-        tabIndex={headingAction ? -1 : undefined}
+        data-question-heading={studyMode ? "" : undefined}
+        tabIndex={studyMode ? -1 : undefined}
       >
         <div className="study-heading-main">
           <div className="study-word-line">
-            {headingAction}
             <h2 className="study-word" translate="no">
               {word}
             </h2>
@@ -318,10 +317,13 @@ function WordBody({ source, word, bookId, children, headingAction, sessionMeta, 
       </header>
       {studyMode ? (
         <div className="study-detail-grid">
-          <section className="study-full-section study-meanings" aria-label="释义与词形" aria-busy={details.loading}>
-            <RequestStatus result={details} />
-            <MeaningContent data={data} source={source} />
-          </section>
+          <div className="study-main">
+            <section className="study-full-section study-meanings" aria-label="释义与词形" aria-busy={details.loading}>
+              <RequestStatus result={details} />
+              <MeaningContent data={data} source={source} />
+            </section>
+            <SentenceContent word={word} bookId={bookId} source={entry} />
+          </div>
           <aside className="study-reference study-roots" aria-label="词根、词源与构词">
             <section className="study-full-section study-etymology" aria-busy={roots.loading}>
               <h3 className="sr-only">词根与词源</h3>
@@ -373,7 +375,6 @@ function WordBody({ source, word, bookId, children, headingAction, sessionMeta, 
         <SentenceContent word={word} bookId={bookId} source={entry} />
       </div>}
       </div>
-      {studyMode && <SentenceContent word={word} bookId={bookId} source={entry} />}
       {studyMode && <section className="study-related-card" aria-label="同源词与派生词">
         <h3>同源词与派生词</h3>
         <RequestStatus result={roots} />
@@ -387,7 +388,7 @@ function WordBody({ source, word, bookId, children, headingAction, sessionMeta, 
   );
 }
 
-export default function WordContent({ word, bookId = "", children, headingAction, sessionMeta, studyMode = false }) {
+export default function WordContent({ word, bookId = "", children, sessionMeta, studyMode = false }) {
   const { user } = useApp();
   const source = typeof word === "string" ? { word } : word || {};
   const name = text(source.word);
@@ -401,7 +402,6 @@ export default function WordContent({ word, bookId = "", children, headingAction
       source={source}
       word={name}
       bookId={bookId}
-      headingAction={headingAction}
       sessionMeta={sessionMeta}
       studyMode={studyMode}
     >

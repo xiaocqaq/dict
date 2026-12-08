@@ -49,7 +49,7 @@ try {
     assert.ok(stateReads > before, 'refresh reads persisted local state');
   }
   async function unchangedQuestion() {
-    assert.equal(await page.locator('[data-preserved-probe=yes]').count(), 1, 'state refresh preserves the revealed question component');
+    assert.equal(await page.locator('.daily-card[data-preserved-probe=yes]').count(), 1, 'state refresh preserves the revealed question card');
     assert.equal(await page.getByRole('button', {name: '显示释义', exact: true}).count(), 0);
     assert.equal(await page.getByRole('button', {name: '不熟，再巩固', exact: true}).isEnabled(), true, 'local study remains available');
     assert.equal(await page.locator('.sync-strip, #daily-sync, [data-daily-resolve]').count(), 0, 'no upload controls or cloud conflict warning');
@@ -63,7 +63,7 @@ try {
   await page.locator('[data-daily-mode=new]:enabled').waitFor();
   await page.locator('[data-daily-mode=new]').click(); await page.getByRole('button', {name: '显示释义', exact: true}).click();
   await page.getByRole('button', {name: '不熟，再巩固', exact: true}).waitFor();
-  await page.locator('[data-question-heading]').evaluate(node => { node.dataset.preservedProbe = 'yes'; });
+  await page.locator('.daily-card').evaluate(node => { node.dataset.preservedProbe = 'yes'; });
   await refresh(); await unchangedQuestion();
   for (const state of ['error', 'auth_required', 'permission_required', 'conflict']) {
     legacyState = state; legacyBackgroundSync = state !== 'conflict';

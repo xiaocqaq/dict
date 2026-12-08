@@ -43,6 +43,12 @@ function App() {
   const [view, setView] = useState(currentView);
   const [notice, setNotice] = useState("");
   const [account, setAccount] = useState(false);
+  const [canReturnToTask, setCanReturnToTask] = useState(false);
+  const dailyBack = useRef(null);
+  const setDailyBack = useCallback((callback) => {
+    dailyBack.current = callback;
+    setCanReturnToTask(!!callback);
+  }, []);
   const [theme, setTheme] = useState(savedTheme);
   const generation = useRef(0);
   const identity = useRef(null);
@@ -185,7 +191,10 @@ function App() {
       <div className="workspace">
         <header className="topbar">
           <span className="topbar-label">
-            <span className="topbar-home">词根单词</span><span className="topbar-divider" aria-hidden="true">/</span><b>{views[view]}</b>
+            <span className="topbar-home">词根单词</span><span className="topbar-divider" aria-hidden="true">/</span>
+            {view === "daily" && canReturnToTask ? (
+              <button type="button" className="breadcrumb-back" onClick={() => dailyBack.current?.()} aria-label="返回每日学习任务">每日学习</button>
+            ) : <b>{views[view]}</b>}
           </span>
           <div className="topbar-actions">
           <div className="theme-control" role="group" aria-label="外观主题">
@@ -227,7 +236,7 @@ function App() {
           ) : (
             <Workspace
               key={`${user?.id ?? "guest"}:${generation.current}`}
-              {...{ user, ready, api, call, notify, go, view }}
+              {...{ user, ready, api, call, notify, go, view, setDailyBack }}
               openAccount={() => setAccount(true)}
             />
           )}
@@ -249,7 +258,7 @@ function App() {
     </>
   );
 }
-function Workspace({ user, ready, api, call, notify, go, view, openAccount }) {
+function Workspace({ user, ready, api, call, notify, go, view, openAccount, setDailyBack }) {
   const savedKey = `rootwords:web:v1:${user?.id ? "user:" + user.id : "guest"}`;
   const activeKey = user?.id ? `rootwords:daily:v1:user:${user.id}` : "";
   const [saved, setSaved] = useState(() => {
@@ -375,6 +384,7 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount }) {
     notify,
     go,
     openAccount,
+    setDailyBack,
     saved,
     toggleSaved,
     updateSaved,

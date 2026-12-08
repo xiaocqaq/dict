@@ -121,7 +121,8 @@ function useDaily(bookId, enabled) {
     apiRef,
   });
   useDailyLifecycle({ enabled, store, patch, action });
-  return { view, action, focus: (value) => patch({ focus: value }) };
+  const focus = useCallback((value) => patch({ focus: value }), [patch]);
+  return { view, action, focus };
 }
 
 function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
@@ -278,7 +279,6 @@ function Question({
   disabled,
   answer,
   active,
-  back,
 }) {
   const [revealed, setRevealed] = useState(false);
   const card = useRef(null);
@@ -341,7 +341,6 @@ function Question({
         aria-label={`${TYPES[current.type] || current.type}${showWord ? ` · ${word.word}` : ""}`}
       >
         <div className="study-word-line">
-          {back}
           {showWord && (
             <>
               <h2 className="study-word" translate="no">
@@ -364,7 +363,7 @@ function Question({
       </header>}
       {current.type === "RECOLLECT" ? (
         revealed ? (
-          <WordContent word={word} bookId={bookId} headingAction={back} studyMode>
+          <WordContent word={word} bookId={bookId} studyMode>
             {controls}
           </WordContent>
         ) : (
@@ -518,11 +517,15 @@ function Dashboard({ learning, view, action, disabled, studying }) {
 }
 
 function DailyBook({ active, bookId }) {
-  const { ready, user, openAccount, go } = useApp();
+  const { ready, user, openAccount, go, setDailyBack } = useApp();
   const { view, action, focus } = useDaily(bookId, !!(ready && user && bookId));
   const learning = view.daily?.learning;
   const current = learning?.current;
   const studying = !!(current && view.focus);
+  useEffect(() => {
+    setDailyBack(studying ? () => focus(false) : null);
+    return () => setDailyBack(null);
+  }, [focus, setDailyBack, studying]);
   const disabled = view.busy || !learning;
   const shelf = (
     <a
@@ -614,19 +617,6 @@ function DailyBook({ active, bookId }) {
         disabled={disabled}
         answer={answer}
         active={active}
-        back={(
-          <button
-            id="daily-back"
-            className="daily-back-icon"
-            type="button"
-            aria-label="返回任务"
-            title="返回任务"
-            disabled={view.busy}
-            onClick={() => focus(false)}
-          >
-            <span aria-hidden="true">←</span>
-          </button>
-        )}
       />
     );
   return (
