@@ -263,10 +263,10 @@ function SentenceContent({ word, bookId, source }) {
   );
 }
 
-function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
-  const details = useDictionaryData("wordDetails", { word, book_id: bookId });
-  const roots = useDictionaryData("wordRoots", { word });
-  const structure = useDictionaryData("wordStructure", { word });
+function WordBody({ source, word, bookId, children, sessionMeta, studyMode, revealDetails }) {
+  const details = useDictionaryData("wordDetails", { word, book_id: bookId }, !studyMode || revealDetails);
+  const roots = useDictionaryData("wordRoots", { word }, !studyMode || revealDetails);
+  const structure = useDictionaryData("wordStructure", { word }, !studyMode || revealDetails);
   const data = details.data;
   const entry = {
     ...source,
@@ -305,7 +305,10 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
         </div>
       </header>
       {studyMode ? (
-        <div className="study-detail-grid">
+        <>
+        {!revealDetails && <p className="recall-prompt">先想一想，这个单词是什么意思？</p>}
+        <div className="study-detail-grid" hidden={!revealDetails}>
+          {revealDetails && <>
           <section className="study-full-section study-meanings" aria-label="释义与词形" aria-busy={details.loading}>
             <RequestStatus result={details} />
             <MeaningContent data={data} source={source} />
@@ -323,7 +326,9 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
             </section>
           </aside>
           <SentenceContent word={word} bookId={bookId} source={entry} />
+          </>}
         </div>
+        </>
       ) : <div className="study-detail-grid">
         <div className="study-main">
           <section
@@ -361,19 +366,21 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
         <SentenceContent word={word} bookId={bookId} source={entry} />
       </div>}
       </div>
-      {studyMode && <section className="study-related-card" aria-label="同源词与派生词">
+      {studyMode && <section className="study-related-card" aria-label="同源词与派生词" hidden={!revealDetails}>
+        {revealDetails && <>
         <h3>同源词与派生词</h3>
         <RequestStatus result={roots} />
         <RelatedContent data={roots.data} source={entry} bookId={bookId} />
+        </>}
       </section>}
-      <p className="detail-notice">
+      <p className="detail-notice" hidden={studyMode && !revealDetails}>
         内容来自原词典。部分内容可能需要登录或原账号的会员权限。
       </p>
     </article>
   );
 }
 
-export default function WordContent({ word, bookId = "", children, sessionMeta, studyMode = false }) {
+export default function WordContent({ word, bookId = "", children, sessionMeta, studyMode = false, revealDetails = true }) {
   const { user } = useApp();
   const source = typeof word === "string" ? { word } : word || {};
   const name = text(source.word);
@@ -389,6 +396,7 @@ export default function WordContent({ word, bookId = "", children, sessionMeta, 
       bookId={bookId}
       sessionMeta={sessionMeta}
       studyMode={studyMode}
+      revealDetails={revealDetails}
     >
       {children}
     </WordBody>

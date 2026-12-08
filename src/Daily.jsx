@@ -303,6 +303,7 @@ function Question({
     text(field(word, "full_meaning", "fullMeaning", "trs", "meaning")) ||
     "暂无释义";
   const showWord = ["RECOLLECT", "SELECT_CHINESE"].includes(current.type);
+  const recall = current.type === "RECOLLECT";
   const controls = (
     <div className="daily-card-actions answer-actions">
       <button
@@ -333,8 +334,11 @@ function Question({
   return (
     <article
       ref={card}
-      className={`daily-card ${revealed ? "has-reference" : "compact-study"}`}
+      className={`daily-card ${recall || revealed ? "has-reference" : "compact-study"}`}
     >
+      {recall ? (
+        <WordContent word={word} bookId={bookId} studyMode revealDetails={revealed} />
+      ) : <>
       {!revealed && <header
         className="study-question-heading"
         data-question-heading
@@ -356,15 +360,7 @@ function Question({
           </div>
         )}
       </header>}
-      {current.type === "RECOLLECT" ? (
-        revealed ? (
-          <WordContent word={word} bookId={bookId} studyMode />
-        ) : (
-          <div className="study-question">
-            <p className="recall-prompt">先想一想，这个单词是什么意思？</p>
-          </div>
-        )
-      ) : (
+      {recall ? null : (
         <div className="study-question">
           {["SPELL", "SELECT_WORD"].includes(current.type) && (
             <p className="daily-meaning">{meaning}</p>
@@ -424,7 +420,8 @@ function Question({
           )}
         </div>
       )}
-      {current.type === "RECOLLECT" && controls}
+      </>}
+      {recall && controls}
     </article>
   );
 }

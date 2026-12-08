@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {emptySnapshot, encodeSnapshot, decodeSnapshot} from '../snapshot.mjs';
-import {dayString, getLearningState, nextTask, answerTask, updatePlan} from '../learning.mjs';
+import {dayString, getLearningState, nextTask, answerTask, dueReviewCards, answerReviewCard, updatePlan} from '../learning.mjs';
 
 const now = Date.parse('2026-12-07T12:00:00+08:00');
 const words = Array.from({length: 24}, (_, i) => ({word_id: String(i + 1), word: `word${i + 1}`, full_meaning: `释义${i + 1}`}));
@@ -66,6 +66,35 @@ test('review selects highest due round first, then minimum list and all its word
   assert.deepEqual(snapshot.BatchTable.map(task => task.wordId), ['1']);
   answer(snapshot);
   assert.deepEqual(snapshot.BatchTable.map(task => task.wordId), ['4']);
+});
+
+test('flashcard review follows intervals, retries unknown cards, and retires completed rounds', () => {
+  const snapshot = emptySnapshot('book');
+  snapshot.LearningDataTable = [row('1', {learnDate: '2026-12-05'}), row('2', {learnDate: '2026-12-06'})];
+  snapshot.simple_words = ['2'];
+  assert.deepEqual(dueReviewCards(snapshot, words, now).map(word => word.word_id), ['1']);
+  answerReviewCard(snapshot, words, {wordId: '1', known: false}, now);
+  assert.equal(snapshot.LearningDataTable[0].reviewTimes, 0);
+  assert.equal(snapshot.LearningDataTable[0].reviewWrong1, 1);
+  assert.deepEqual(dueReviewCards(snapshot, words, now), []);
+  assert.equal(dueReviewCards(snapshot, words, now + 86400000)[0].word_id, '1');
+  answerReviewCard(snapshot, words, {wordId: '1', known: true}, now + 86400000);
+  assert.equal(snapshot.LearningDataTable[0].reviewTimes, 1);
+  assert.deepEqual(dueReviewCards(snapshot, words, now + 2 * 86400000), []);
+  assert.equal(dueReviewCards(snapshot, words, now + 3 * 86400000)[0].word_id, '1');
+  snapshot.LearningDataTable.push(row('3', {learnDate: '2026-12-01', reviewTimes: 3, reviewDate3: '2026-12-03'}));
+  answerReviewCard(snapshot, words, {wordId: '3', known: true}, now);
+  assert.equal(snapshot.LearningDataTable[2].reviewTimes, 4);
+  assert.equal(dueReviewCards(snapshot, words, now + 20 * 86400000).some(word => word.word_id === '3'), false);
+});
+
+test('flashcard review does not discard an active daily batch', () => {
+  const snapshot = emptySnapshot('book');
+  snapshot.LearningDataTable = [row('1', {learnDate: '2026-12-01'})];
+  snapshot.BatchTable = [{wordId: '2', type: 'RECOLLECT'}];
+  const preserved = structuredClone(snapshot);
+  assert.throws(() => answerReviewCard(snapshot, words, {wordId: '1', known: true}, now), /先完成当前每日学习任务/);
+  assert.deepEqual(snapshot, preserved);
 });
 
 test('multiple exercises record wrong counts and advance each review word only once', () => {

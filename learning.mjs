@@ -71,6 +71,32 @@ function reviewGroups(snapshot, words, today) {
   return groups;
 }
 
+export function dueReviewCards(snapshot, words, now = Date.now()) {
+  const rows = reviewGroups(snapshot, words, dayString(now))[0] || [];
+  if (!rows.length) return [];
+  const list = Math.min(...rows.map(row => row.list));
+  const byId = new Map(words.map(word => [word.word_id, word]));
+  return rows.filter(row => row.list === list).map(row => byId.get(row.wordId)).filter(Boolean);
+}
+
+export function answerReviewCard(snapshot, words, {wordId, known}, now = Date.now()) {
+  if (typeof wordId !== 'string' || typeof known !== 'boolean') throw new Error('翻卡回答格式无效');
+  const today = dayString(now);
+  if (snapshot.BatchTable.length) throw new Error('请先完成当前每日学习任务');
+  if (!dueReviewCards(snapshot, words, now).some(word => word.word_id === wordId)) throw new Error('这张卡片已不在到期复习队列中');
+  const row = snapshot.LearningDataTable.find(item => item.wordId === wordId);
+  const round = row.reviewTimes + 1;
+  if (round > snapshot.BookAlgorithmTable.ReviewTimes || round > 5) throw new Error('复习轮数已完成');
+  if (known) row.reviewTimes = round;
+  row[`reviewDate${round}`] = today;
+  if (!known) {
+    row[`reviewWrong${round}`]++;
+    if (!snapshot.SummaryTable.some(item => item.wordId === wordId)) snapshot.SummaryTable.push({wordId});
+  }
+  markProgress(snapshot, today, 'review');
+  return getLearningState(snapshot, words, now);
+}
+
 function exerciseTypes(snapshot, mode) {
   if (mode === 'summary') return ['RECOLLECT'];
   const suffix = mode === 'new' ? 'InLearn' : 'InReview';

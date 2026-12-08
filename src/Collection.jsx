@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { Empty, Pager, WordCard, useApp } from "./shared.jsx";
+import { Empty, ErrorState, Loading, Pager, WordCard, useApp } from "./shared.jsx";
 export function Saved() {
   const { saved, ready, go } = useApp();
   const [page, setPage] = useState(1);
@@ -10,7 +10,7 @@ export function Saved() {
         <div>
           <span className="eyebrow">YOUR WORDS</span>
           <h1>
-            我的生词{" "}
+            我的收藏{" "}
             <small>{new Intl.NumberFormat("zh-CN").format(saved.length)}</small>
           </h1>
           <p>此浏览器中的独立收藏，按账号保存。</p>
@@ -21,7 +21,7 @@ export function Saved() {
           id="start-review"
           onClick={() => go("review")}
         >
-          开始翻卡复习 ↗
+          复习到期词 ↗
         </a>
       </header>
       {!ready ? (
@@ -50,31 +50,39 @@ export function Saved() {
     </section>
   );
 }
-export function Review() {
+export function Review({ active = false }) {
   const meaningId = useId();
-  const { saved, updateSaved, openWord } = useApp();
-  const [deck, setDeck] = useState(() => saved.slice());
+  const { api, ready, user, activeBook, openAccount, go, openWord } = useApp();
+  const [state, setState] = useState({ loading: false, reviewCards: [] });
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
-    if (!deck.length && saved.length) setDeck(saved.slice());
-  }, [saved, deck.length]);
-  const item = deck[index];
-  function grade(known) {
-    if (!item) return;
-    const next = saved.map((entry) =>
-      entry.word === item.word
-        ? {
-            ...entry,
-            reviews: (Number(entry.reviews) || 0) + 1,
-            lastReviewed: Date.now(),
-            known,
-          }
-        : entry,
+    if (!active || !ready || !user || !activeBook?.id) return;
+    let current = true;
+    setState({ loading: true, reviewCards: [] });
+    setIndex(0);
+    setRevealed(false);
+    api("./api/learning", { book_id: activeBook.id, action: "review-cards" }).then(
+      (result) => { if (current) setState({ ...result, loading: false, error: null }); },
+      (error) => { if (current) setState({ loading: false, error, reviewCards: [] }); },
     );
-    if (updateSaved(next)) {
-      setIndex(index + 1);
+    return () => { current = false; };
+  }, [active, activeBook?.id, api, ready, reload, user]);
+  const item = state.reviewCards?.[index];
+  async function grade(known) {
+    if (!item || busy) return;
+    setBusy(true);
+    try {
+      const result = await api("./api/learning", { book_id: activeBook.id, action: "review-answer", revision: state.revision, wordId: item.word_id, known });
+      setState((previous) => ({ ...previous, ...result, loading: false, error: null }));
+      setIndex((previous) => previous + 1);
       setRevealed(false);
+    } catch (error) {
+      setState((previous) => ({ ...previous, error, loading: false }));
+    } finally {
+      setBusy(false);
     }
   }
   return (
@@ -83,42 +91,44 @@ export function Review() {
         <div>
           <span className="eyebrow">QUICK REVIEW</span>
           <h1>翻卡复习</h1>
-          <p>复习此浏览器的收藏。词书计划请前往每日学习。</p>
+          <p>复习已学习且达到间隔的单词；完成设定轮次后会从队列移出。</p>
         </div>
         <a href="#daily" className="button">
           每日学习 ↗
         </a>
       </header>
       <div id="review-content">
-        {!deck.length ? (
+        {!ready ? (
+          <Loading>正在确认账号…</Loading>
+        ) : !user ? (
           <Empty
-            title="先收藏，再慢慢记住"
-            action={<a href="#saved">查看我的生词</a>}
-          />
+            title="登录后复习已学习的单词"
+            action={<button type="button" className="primary" onClick={openAccount}>登录账号</button>}
+          >
+            复习记录按账号和当前词书保存。
+          </Empty>
+        ) : !activeBook ? (
+          <Empty title="先选择一本词书" action={<a href="#books" onClick={() => go("books")}>选择词书</a>}>翻卡复习使用该词书中已学习的单词。</Empty>
+        ) : state.loading ? (
+          <Loading>正在读取到期复习…</Loading>
+        ) : state.error ? (
+          <ErrorState error={state.error} retry={() => setReload((value) => value + 1)} />
+        ) : state.canReview === false ? (
+          <Empty title="先完成当前每日学习任务" action={<a href="#daily" onClick={() => go("daily")}>继续每日学习</a>}>完成当前任务后再进入翻卡，不会覆盖正在进行的练习。</Empty>
         ) : !item ? (
           <Empty
-            title="这一轮已完成"
+            title={state.reviewCards?.length ? "本轮复习完成" : "目前没有到期的已学单词"}
             action={
-              <button
-                type="button"
-                className="primary"
-                onClick={() => {
-                  setDeck(saved.slice());
-                  setIndex(0);
-                  setRevealed(false);
-                }}
-              >
-                再复习一轮
-              </button>
+              <button type="button" onClick={() => setReload((value) => value + 1)}>{state.reviewCards?.length ? "继续下一组" : "重新检查"}</button>
             }
           >
-            复习了 {deck.length} 个单词，记录已保存在此浏览器。
+            {state.reviewCards?.length ? `已完成 ${state.reviewCards.length} 个到期单词；下一轮会按词书间隔再次出现。` : `当前词书：${activeBook.name}。已完成轮次的单词会暂时移出，达到下一次复习日期后自动回来。`}
           </Empty>
         ) : (
           <div className="review-wrap">
             <div className="review-progress">
               <span>
-                第 {index + 1} / {deck.length} 张
+                  第 {index + 1} / {state.reviewCards.length} 张
               </span>
               <span>空格或点击翻面</span>
             </div>
@@ -127,36 +137,34 @@ export function Review() {
               className="flashcard"
               aria-label={`${item.word}，${revealed ? "隐藏释义" : "翻开释义"}`}
               aria-describedby={revealed ? meaningId : undefined}
+              aria-expanded={revealed}
               onClick={() => setRevealed(!revealed)}
             >
               <span className="flash-word" translate="no">
                 {item.word}
               </span>
-              {revealed ? (
-                <span id={meaningId} className="flash-meaning">
-                  {item.trs || "暂无释义"}
-                </span>
-              ) : (
-                <small>想一想，它是什么意思？</small>
-              )}
+              <span id={meaningId} className="flash-meaning" hidden={!revealed}>
+                {item.full_meaning || item.fullMeaning || item.trs || "暂无释义"}
+              </span>
+              <small hidden={revealed}>想一想，它是什么意思？</small>
             </button>
             <div className="review-actions">
               <button
                 type="button"
-                disabled={!revealed}
+                disabled={!revealed || busy}
                 onClick={() => grade(false)}
               >
-                还需巩固
+                不熟，再巩固
               </button>
               <button
                 type="button"
                 className="primary"
-                disabled={!revealed}
+                disabled={!revealed || busy}
                 onClick={() => grade(true)}
               >
-                已经记住 ✓
+                已经记住
               </button>
-              <button type="button" onClick={() => openWord(item)}>
+              <button type="button" onClick={() => openWord({ ...item, book_id: activeBook.id })}>
                 查看完整词条
               </button>
             </div>

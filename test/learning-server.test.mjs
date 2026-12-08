@@ -5,9 +5,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createApp} from '../server.mjs';
 import {createProgressStore} from '../progress.mjs';
+import {emptySnapshot} from '../snapshot.mjs';
 import {ApiError} from '../api.mjs';
 const now=Date.parse('2026-12-07T12:00:00+08:00');
 const words=Array.from({length:12},(_,i)=>({word_id:String(i+1),word:`word${i+1}`,full_meaning:`释义${i+1}`}));
+function reviewRow(wordId) { const row={wordId,list:1,reviewTimes:0,learnDate:'2026-12-01',learnWrong:0};for(let i=1;i<=5;i++){row[`reviewDate${i}`]=null;row[`reviewWrong${i}`]=0;}return row; }
 async function fixture(t) {
  const directory=await mkdtemp(join(tmpdir(),'learning-api-'));t.after(()=>rm(directory,{recursive:true,force:true}));
  const upstream=async(path,params)=>path.endsWith('/login')?{status:200,data:{id:params.password,token:'secret'}}:{status:200,data:null};
@@ -37,4 +39,19 @@ test('objective exercise answers are scored by server and options include the ta
  let r=await h.action('next',{revision:0,mode:'new'});assert.equal(r.learning.current.type,'SELECT_CHINESE');assert.equal(r.learning.choices.length,4);assert.ok(r.learning.choices.some(c=>c.wordId==='1'));
  r=await h.action('answer',{revision:r.revision,wordId:'1',type:'SELECT_CHINESE',known:true,selectedWordId:'2'});assert.equal(r.learning.summaryCount,1);assert.equal(r.learning.current.type,'SPELL');
  r=await h.action('answer',{revision:r.revision,wordId:'1',type:'SPELL',answerText:' WoRd1 '});assert.equal(r.learning.current,null);record=await h.store.load('A','book');assert.equal(record.snapshot.LearningDataTable[0].learnWrong,1);
+});
+
+test('review API returns learned due words and records an unknown answer without advancing',async t=>{
+ const h=await fixture(t);await h.login();const snapshot=emptySnapshot('book');snapshot.LearningDataTable=[reviewRow('2')];snapshot.learned_words=['2'];await h.store.save('A','book',{snapshot,lastAck:0,dirty:false,revision:0});
+ let result=await h.action('review-cards');assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.canReview,true);assert.deepEqual(result.reviewCards.map(word=>word.word_id),['2']);assert.equal(result.revision,0);
+ result=await h.action('review-answer',{revision:0,wordId:'2',known:false});assert.equal(result.status,200);assert.equal(result.revision,1);assert.equal(result.dirty,true);
+ const saved=await h.store.load('A','book');assert.equal(saved.snapshot.LearningDataTable[0].reviewTimes,0);assert.equal(saved.snapshot.LearningDataTable[0].reviewWrong1,1);
+ result=await h.action('review-cards');assert.equal(result.status,200);assert.deepEqual(result.reviewCards,[],'same-day wrong answer is suppressed');
+});
+
+test('review API protects an unfinished daily batch',async t=>{
+ const h=await fixture(t);await h.login();const snapshot=emptySnapshot('book');snapshot.LearningDataTable=[reviewRow('2')];snapshot.BatchTable=[{wordId:'3',type:'RECOLLECT'}];await h.store.save('A','book',{snapshot,lastAck:0,dirty:false,revision:0});
+ let result=await h.action('review-cards');assert.equal(result.status,200);assert.equal(result.canReview,false);assert.deepEqual(result.reviewCards,[]);
+ result=await h.action('review-answer',{revision:0,wordId:'2',known:true});assert.equal(result.status,409);assert.match(result.msg,/先完成当前每日学习任务/);
+ assert.deepEqual((await h.store.load('A','book')).snapshot.BatchTable,[{wordId:'3',type:'RECOLLECT'}]);
 });

@@ -9,7 +9,7 @@ import {loadBookWords, createBookLoader} from './book.mjs';
 import {createSyncWorker} from './sync-worker.mjs';
 import {createDictionaryCache} from './dictionary.mjs';
 import {createProgressStore} from './progress.mjs';
-import {getLearningState, nextTask, answerTask, updatePlan} from './learning.mjs';
+import {getLearningState, nextTask, answerTask, answerReviewCard, dueReviewCards, updatePlan} from './learning.mjs';
 
 const SESSION_TTL = 12 * 60 * 60 * 1000;
 const staticFiles = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/index.html', ['index.html', 'text/html; charset=utf-8']]]);
@@ -162,10 +162,10 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         if (!s.user) throw new ApiError('请先登录原账号', 401);
         const bookId = body.book_id;
         if (typeof bookId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(bookId)) throw new ApiError('请选择有效词书');
-        if (!['state', 'next', 'answer', 'plan', 'sync'].includes(body.action)) throw new ApiError('未知学习操作');
+        if (!['state', 'next', 'answer', 'plan', 'sync', 'review-cards', 'review-answer'].includes(body.action)) throw new ApiError('未知学习操作');
         const auth = {...s}; const userId = auth.user.id;
         const words = await bookLoader(bookId, auth, upstream); ensureCurrent();
-        if (cloudReadOnly && body.action === 'state') {
+        if (cloudReadOnly && ['state', 'review-cards'].includes(body.action)) {
           s.localBooks ||= new Set();
           if (!s.localBooks.has(bookId)) {
             try { await progressStore.synchronize(auth, bookId, {assertCurrent: ensureCurrent}); }
@@ -187,7 +187,7 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
           ensureCurrent();
           let record = await progressStore.load(userId, bookId); ensureCurrent();
           if (body.action !== 'sync') {
-            if (body.action !== 'state' && body.revision !== record.revision) throw new ApiError('学习状态已更新，请刷新后继续', 409);
+            if (!['state', 'review-cards'].includes(body.action) && body.revision !== record.revision) throw new ApiError('学习状态已更新，请刷新后继续', 409);
             const snapshot = record.snapshot;
             try {
             if (body.action === 'next') nextTask(snapshot, words, body.mode, clock());
@@ -204,10 +204,11 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
               if (!Number.isSafeInteger(body.dailyNum) || body.dailyNum < 1 || body.dailyNum > 200) throw new ApiError('每日新学量须为1–200的整数');
               updatePlan(snapshot, body.dailyNum);
             }
-            else if (body.action !== 'state') throw new ApiError('未知学习操作');
-            } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(error.message, /过期|已改变/.test(error.message) ? 409 : 400); }
+            else if (body.action === 'review-answer') answerReviewCard(snapshot, words, {wordId: body.wordId, known: body.known}, clock());
+            else if (!['state', 'review-cards'].includes(body.action)) throw new ApiError('未知学习操作');
+            } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(error.message, /过期|已改变|请先完成|队列中/.test(error.message) ? 409 : 400); }
             ensureCurrent();
-            if (body.action !== 'state') {
+            if (!['state', 'review-cards'].includes(body.action)) {
               record = await progressStore.save(userId, bookId, {...record, dirty: true, revision: record.revision + 1});
               if (!cloudReadOnly) {
                 const previous = await progressStore.syncStatus(userId, bookId);
@@ -222,7 +223,7 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
             learning.choices = [learning.current.word, ...words.slice(Math.max(0, index - 3), index).concat(words.slice(index + 1, index + 4))].filter(Boolean).slice(0, 4).map(word => ({wordId: word.word_id, word: word.word, meaning: word.full_meaning}));
             for (let i = learning.choices.length - 1; i > 0; i--) { const j = randomInt(i + 1); [learning.choices[i], learning.choices[j]] = [learning.choices[j], learning.choices[i]]; }
           }
-          return {learning, revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: cloudReadOnly ? null : await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, cloudReadOnly, backgroundSync: backgroundSync && !cloudReadOnly};
+          return {learning, ...(body.action === 'review-cards' ? {reviewCards: record.snapshot.BatchTable.length ? [] : dueReviewCards(record.snapshot, words, clock()), canReview: !record.snapshot.BatchTable.length} : {}), revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: cloudReadOnly ? null : await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, cloudReadOnly, backgroundSync: backgroundSync && !cloudReadOnly};
         });
         ensureCurrent(); return send(res, 200, result);
       }

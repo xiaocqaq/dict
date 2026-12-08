@@ -15,7 +15,7 @@ const views = {
   daily: "每日学习",
   search: "探索单词",
   books: "词书目录",
-  saved: "我的生词",
+  saved: "我的收藏",
   review: "翻卡复习",
 };
 const THEME_KEY = "rootwords:theme:v1";
@@ -407,7 +407,7 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount, setD
         <Saved />
       </div>
       <div hidden={view !== "review"}>
-        <Review />
+        <Review active={view === "review"} />
       </div>
       <div hidden={view !== "daily"}>
         <Daily key={activeBook?.id || "none"} active={view === "daily"} />
