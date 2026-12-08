@@ -49,15 +49,18 @@ try{
     assert.ok(boxes.related.top>=boxes.sentence.bottom,'examples precede related words');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'no horizontal overflow at '+width);
     assert.equal(await page.locator('.topbar').evaluate(e=>e.getBoundingClientRect().height),width<=700?47:44,'compact topbar');
+    assert.equal(await study.locator('.study-word').first().evaluate(e=>getComputedStyle(e).fontFamily),await page.locator('html').evaluate(e=>getComputedStyle(e).fontFamily),'study word uses the global sans-serif stack');
+    assert.equal(await study.locator('.related-words .word-link').first().evaluate(e=>getComputedStyle(e).fontFamily),await page.locator('html').evaluate(e=>getComputedStyle(e).fontFamily),'word links use the global sans-serif stack');
+    if(width<=700){const dock=await page.locator('.sidebar').evaluate(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e,'::after');return{bottom:r.bottom,position:s.position,afterBottom:s.bottom,background:s.backgroundColor};});assert.equal(dock.bottom,1000,'mobile navigation reaches viewport bottom');assert.equal(dock.position,'fixed','safe-area fill stays anchored to screen bottom');assert.equal(dock.afterBottom,'0px');assert.notEqual(dock.background,'rgba(0, 0, 0, 0)','safe-area fill paints navigation background');}
     assert.equal(await page.locator('.theme-option .nav-icon').first().evaluate(e=>e.getBoundingClientRect().width),14);
     assert.ok(await scope.locator('.save-button').evaluateAll(es=>es.every(e=>{const s=getComputedStyle(e);return s.borderWidth==='0px'&&s.borderRadius==='0px'&&s.backgroundColor==='rgba(0, 0, 0, 0)';})));
     return boxes;
   }
   for(const width of [320,390,700,768,1024,1440])await checkLayout(study,width);
   const save=study.locator('.word-content-header .save-button');await save.click();assert.equal(await save.getAttribute('aria-pressed'),'true');await save.click();assert.equal(await save.getAttribute('aria-pressed'),'false');await save.focus();assert.equal(await save.evaluate(e=>e===document.activeElement),true);await page.keyboard.press('Space');assert.equal(await save.getAttribute('aria-pressed'),'true');
-  for(const [width,name] of [[1440,'desktop'],[390,'mobile']]){await page.setViewportSize({width,height:1000});await page.getByRole('button',{name:'暗色',exact:true}).click();await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:'artifacts/layout-2.3.5-'+name+'.png',fullPage:true});}
+  for(const [width,name] of [[1440,'desktop'],[390,'mobile']]){await page.setViewportSize({width,height:1000});await page.getByRole('button',{name:'暗色',exact:true}).click();await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:'artifacts/layout-2.3.6-'+name+'.png',fullPage:true});}
   await page.getByRole('button',{name:'亮色',exact:true}).click();assert.equal(await page.locator('html').getAttribute('data-color-scheme'),'light');await page.getByRole('button',{name:'跟随系统',exact:true}).click();
   await page.locator('[data-view=search]').click();await page.locator('#search-input').fill('subway');await page.locator('#search-form button[type=submit]').click();await page.locator('#search-results .word-link').click();const dialog=page.locator('dialog');await dialog.locator('.sentence').first().waitFor();await dialog.locator('.related-words .word-card').first().waitFor();
   for(const width of [390,1440])await checkLayout(dialog,width);await page.keyboard.press('Escape');assert.equal(await page.locator('dialog').count(),0);
-  assert.deepEqual(errors,[]);console.log('PASS: six widths, independent meanings/examples, mobile roots before examples, compact header/icons, borderless stars, mouse/keyboard favorite toggle, themes, study dialog, no script errors');
+  assert.deepEqual(errors,[]);console.log('PASS: six widths, iOS safe-area dock fill, sans-serif typography, independent meanings/examples, mobile roots before examples, compact header/icons, borderless stars, mouse/keyboard favorite toggle, themes, study dialog, no script errors');
 }finally{await browser.close();await new Promise(r=>server.close(r));}
