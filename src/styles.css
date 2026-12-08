@@ -417,7 +417,7 @@ main:has(.daily-view.is-studying:not([hidden])) { padding-top: 16px; }
 .is-studying .word-content-study .study-meanings { padding: 0; border: 0; }
 .is-studying .word-content-study .study-reference { padding: 0 0 0 24px; background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; }
 .is-studying .word-content-study .study-reference .study-full-section p, .word-content-study .root-facts, .word-content-study .root-chip, .word-content-study .meaning-type { font-size: 1rem; }
-.is-studying .word-content-study .root-chip { font-size: .875rem; }
+.is-studying .word-content-study .root-chip { min-height: 32px; padding: 5px 11px; border-radius: 999px; font-size: .75rem; line-height: 1.4; }
 .word-content-study .root-facts > div { grid-template-columns: 4.5em minmax(0,1fr); gap: 12px; }
 .word-content-study .study-etymology { padding: 0; border: 0; }
 .is-studying .word-content-study .study-construction { margin-top: 18px; padding: 13px 15px; border: 0; border-radius: 12px; background: var(--tint); }
@@ -456,10 +456,11 @@ main:has(.daily-view.is-studying:not([hidden])) { padding-top: 16px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 .related-words { container-type: inline-size; }
 .related-words .word-list { grid-template-columns: minmax(0,1fr); gap: 10px; }
-.related-words .word-card { min-width: 0; padding: 12px 14px; border-radius: 12px; gap: 10px; }
-.related-words .word-main { min-width: 0; }
-.related-words .word-link { font-size: 1rem; line-height: 1.3; }
-.related-words .word-meaning { font-size: .75rem; line-height: 1.5; margin: 3px 0 0; }
+.related-words .word-card { min-width: 0; padding: 6px 10px; border-radius: 10px; gap: 8px; }
+.related-words .word-main { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.related-words .phonetics { display: none; }
+.related-words .word-link { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 1rem; line-height: 1.3; white-space: nowrap; text-overflow: ellipsis; }
+.related-words .word-meaning { flex: 1; min-width: 0; overflow: hidden; font-size: .75rem; line-height: 1.5; margin: 0; white-space: nowrap; text-overflow: ellipsis; }
 @container (min-width: 44rem) {
   .related-words .word-list { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
