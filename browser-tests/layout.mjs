@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile, mkdir} from 'node:fs/promises';
+import {resolve, extname} from 'node:path';
+import {chromium} from 'playwright-core';
+const root=resolve('dist');
+const server=createServer(async(req,res)=>{
+  const pathname=new URL(req.url,'http://localhost').pathname;
+  const file=resolve(root,pathname==='/'?'index.html':pathname.slice(1));
+  if(!file.startsWith(root+'/')){res.writeHead(403).end();return;}
+  try{res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}
+  catch{res.writeHead(404).end();}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/opt/deepseek-dsh/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell',args:['--no-sandbox','--disable-dev-shm-usage']});
+const word={word:'subway',word_id:'1',trs:'n. 地铁；地下人行通道',rootvariant:'前缀 sub- 下',etymology:'*upo',etymology_trans:'下面，从下面向上',uk:'/ˈsʌbweɪ/',us:'/ˈsʌbweɪ/'};
+try{
+  await mkdir('artifacts',{recursive:true});
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>{localStorage.setItem('rootwords:daily:v1:user:42',JSON.stringify({id:'book',name:'测试词书'}));});
+  await page.route('**/api/**',async route=>{
+    const path=new URL(route.request().url()).pathname;const body=route.request().postDataJSON()||{};let result={status:200,data:[]};
+    if(path==='/api/session')result={user:{id:42,nickname:'布局测试'}};
+    else if(path==='/api/learning')result={revision:1,learning:{dailyNum:20,total:100,learned:0,todayLearned:0,newRemaining:20,reviewDue:0,summaryCount:0,current:{wordId:'1',type:'RECOLLECT',stage:'STUDY',word},book:{name:'测试词书'}}};
+    else if(path==='/api/call'){
+      const {name,params}=body;let data=[];
+      if(name==='searchWord')data=[word];
+      if(name==='wordDetails')data={meanings:[{type:'n.',trs:['地铁；地下人行通道']}],plural_form:'subways'};
+      if(name==='wordRoots')data={list:[{derived_word_root:'前缀 sub- 下',pie:'*upo',meaning:'下面，从下面向上'}]};
+      if(name==='wordStructure')data={structure:'sub 下 + way 路',explanation:'地面之下的道路，引申为地铁。'};
+      if(name==='sentences')data=Array.from({length:params.pageSize},(_,i)=>({sentence:'Example '+((params.page-1)*params.pageSize+i+1)+' about the subway.',translation:'地铁例句译文',location:'测试语境'}));
+      if(name==='treeWords')data=[word,{word:'submit',trs:'v. 提交；呈递；服从'}];
+      result={status:200,data};
+    }
+    await route.fulfill({json:result});
+  });
+  await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'networkidle'});
+  await page.getByRole('button',{name:'继续学习',exact:true}).click();
+  await page.getByRole('button',{name:'显示释义',exact:true}).click();
+  const study=page.locator('#view-daily .word-content-study');await study.locator('.sentence').first().waitFor();await study.locator('.related-words .word-card').first().waitFor();
+  async function checkLayout(scope,width){
+    await page.setViewportSize({width,height:1000});
+    const boxes=await scope.evaluate(el=>{const box=s=>{const b=el.querySelector(s).getBoundingClientRect();return{x:b.x,top:b.top,bottom:b.bottom,width:b.width};};return{meaning:box('.study-meanings'),roots:box('.study-roots'),sentence:box('.sentence-section'),related:box('.study-related-card'),separator:getComputedStyle(el.querySelector('.sentence-section')).borderTopWidth};});
+    assert.equal(await scope.locator('.study-detail-grid > .study-meanings').count(),1,'meanings is an independent module');
+    assert.equal(await scope.locator('.study-detail-grid > .sentence-section').count(),1,'sentences is an independent module');
+    assert.equal(boxes.separator,'1px','visible module separator');
+    if(width<=700){assert.ok(boxes.roots.top>=boxes.meaning.bottom);assert.ok(boxes.sentence.top>=boxes.roots.bottom,'mobile examples follow roots and construction');}
+    else{assert.ok(Math.abs(boxes.meaning.top-boxes.roots.top)<2);assert.ok(boxes.sentence.top>boxes.meaning.bottom);assert.ok(Math.abs(boxes.sentence.x-boxes.meaning.x)<2);assert.ok(boxes.sentence.width<boxes.related.width);}
+    assert.ok(boxes.related.top>=boxes.sentence.bottom,'examples precede related words');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'no horizontal overflow at '+width);
+    assert.equal(await page.locator('.topbar').evaluate(e=>e.getBoundingClientRect().height),width<=700?47:44,'compact topbar');
+    assert.equal(await page.locator('.theme-option .nav-icon').first().evaluate(e=>e.getBoundingClientRect().width),14);
+    assert.ok(await scope.locator('.save-button').evaluateAll(es=>es.every(e=>{const s=getComputedStyle(e);return s.borderWidth==='0px'&&s.borderRadius==='0px'&&s.backgroundColor==='rgba(0, 0, 0, 0)';})));
+    return boxes;
+  }
+  for(const width of [320,390,700,768,1024,1440])await checkLayout(study,width);
+  const save=study.locator('.word-content-header .save-button');await save.click();assert.equal(await save.getAttribute('aria-pressed'),'true');await save.click();assert.equal(await save.getAttribute('aria-pressed'),'false');await save.focus();assert.equal(await save.evaluate(e=>e===document.activeElement),true);await page.keyboard.press('Space');assert.equal(await save.getAttribute('aria-pressed'),'true');
+  for(const [width,name] of [[1440,'desktop'],[390,'mobile']]){await page.setViewportSize({width,height:1000});await page.getByRole('button',{name:'暗色',exact:true}).click();await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:'artifacts/layout-2.3.5-'+name+'.png',fullPage:true});}
+  await page.getByRole('button',{name:'亮色',exact:true}).click();assert.equal(await page.locator('html').getAttribute('data-color-scheme'),'light');await page.getByRole('button',{name:'跟随系统',exact:true}).click();
+  await page.locator('[data-view=search]').click();await page.locator('#search-input').fill('subway');await page.locator('#search-form button[type=submit]').click();await page.locator('#search-results .word-link').click();const dialog=page.locator('dialog');await dialog.locator('.sentence').first().waitFor();await dialog.locator('.related-words .word-card').first().waitFor();
+  for(const width of [390,1440])await checkLayout(dialog,width);await page.keyboard.press('Escape');assert.equal(await page.locator('dialog').count(),0);
+  assert.deepEqual(errors,[]);console.log('PASS: six widths, independent meanings/examples, mobile roots before examples, compact header/icons, borderless stars, mouse/keyboard favorite toggle, themes, study dialog, no script errors');
+}finally{await browser.close();await new Promise(r=>server.close(r));}

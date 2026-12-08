@@ -317,13 +317,10 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
       </header>
       {studyMode ? (
         <div className="study-detail-grid">
-          <div className="study-main">
-            <section className="study-full-section study-meanings" aria-label="释义与词形" aria-busy={details.loading}>
-              <RequestStatus result={details} />
-              <MeaningContent data={data} source={source} />
-            </section>
-            <SentenceContent word={word} bookId={bookId} source={entry} />
-          </div>
+          <section className="study-full-section study-meanings" aria-label="释义与词形" aria-busy={details.loading}>
+            <RequestStatus result={details} />
+            <MeaningContent data={data} source={source} />
+          </section>
           <aside className="study-reference study-roots" aria-label="词根、词源与构词">
             <section className="study-full-section study-etymology" aria-busy={roots.loading}>
               <h3 className="sr-only">词根与词源</h3>
@@ -336,6 +333,7 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode }) {
               <StructureContent data={structure.data} source={entry} />
             </section>
           </aside>
+          <SentenceContent word={word} bookId={bookId} source={entry} />
         </div>
       ) : <div className="study-detail-grid">
         <div className="study-main">
