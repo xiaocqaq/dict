@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import Icon from "./Icon.jsx";
 export { text, field, rows, hasMore } from "./api.js";
 export const AppContext = createContext(null);
 export function useApp() {
@@ -8,7 +9,7 @@ export function Empty({ title, children, action }) {
   return (
     <div className="empty-state">
       <span aria-hidden="true" className="empty-icon">
-        ✳
+        <Icon name="books" />
       </span>
       <h3>{title}</h3>
       {children && <p>{children}</p>}
@@ -69,7 +70,7 @@ export function SaveButton({ item }) {
       disabled={!ready || !item.word}
       onClick={() => toggleSaved(item)}
     >
-      {selected ? "★" : "☆"}
+      <Icon name="saved" />
     </button>
   );
 }
@@ -114,6 +115,10 @@ export function VoiceButton({ word, type = 1, children }) {
   return (
     <button
       type="button"
+      className={children ? undefined : "voice-icon-button"}
+      aria-label={children ? undefined : `${type === 2 ? "英音" : "美音"}发音 ${word}`}
+      title={children ? undefined : `${type === 2 ? "英音" : "美音"}发音`}
+      aria-busy={busy}
       disabled={busy}
       onClick={async () => {
         const id = ++seq.current;
@@ -134,7 +139,7 @@ export function VoiceButton({ word, type = 1, children }) {
         }
       }}
     >
-      {children || "发音 ▷"}
+      {children || <Icon name="speaker" />}
     </button>
   );
 }

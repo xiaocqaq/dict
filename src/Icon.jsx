@@ -6,6 +6,7 @@ const paths = {
   daily: <><rect x="4" y="5" width="16" height="16" rx="2" /><path d="M8 3v4M16 3v4M4 10h16m-11 5 2 2 4-4" /></>,
   account: <><circle cx="12" cy="8" r="3.5" /><path d="M5 21v-2a7 7 0 0 1 14 0v2" /></>,
   arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
+  speaker: <><path d="m11 5-5 4H3v6h3l5 4z" /><path d="M15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14" /></>,
 };
 
 export default function Icon({ name }) {

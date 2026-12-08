@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import WordContent from "./WordContent.jsx";
+import Welcome from "./Welcome.jsx";
 import {
   Empty,
   ErrorState,
@@ -279,6 +280,8 @@ function Question({
   disabled,
   answer,
   active,
+  back,
+  progress,
 }) {
   const [revealed, setRevealed] = useState(false);
   const card = useRef(null);
@@ -302,6 +305,15 @@ function Question({
     text(field(word, "full_meaning", "fullMeaning", "trs", "meaning")) ||
     "暂无释义";
   const showWord = ["RECOLLECT", "SELECT_CHINESE"].includes(current.type);
+  const sessionMeta = (
+    <div className="study-session-meta">
+      <span>
+        {date} · {MODES.find((item) => item.id === mode)?.label || "学习"} ·{" "}
+        {TYPES[current.type] || current.type}
+      </span>
+      <span id="daily-focus-progress">{progress}</span>
+    </div>
+  );
   const controls = (
     <div className="daily-card-actions answer-actions">
       <button
@@ -334,38 +346,39 @@ function Question({
       ref={card}
       className={`daily-card ${revealed ? "has-reference" : "compact-study"}`}
     >
-      <header
+      {!revealed && <header
         className="study-question-heading"
         data-question-heading
         tabIndex={-1}
         aria-label={`${TYPES[current.type] || current.type}${showWord ? ` · ${word.word}` : ""}`}
       >
-        <span className="tag">
-          {date} · {MODES.find((item) => item.id === mode)?.label || "学习"} ·{" "}
-          {TYPES[current.type] || current.type}
-        </span>
-        {showWord && !revealed && (
-          <>
-            <h2 className="study-word" translate="no">
-              {word.word}
-            </h2>
+        <div className="study-word-line">
+          {back}
+          {showWord && (
+            <>
+              <h2 className="study-word" translate="no">
+                {word.word}
+              </h2>
+              <div className="study-voices" role="group" aria-label="单词发音">
+                <VoiceButton word={word.word} type={2} />
+                <VoiceButton word={word.word} type={1} />
+              </div>
+            </>
+          )}
+          {!showWord && sessionMeta}
+        </div>
+        {showWord && (
+          <div className="study-heading-details">
             <p className="phonetics">
               {text(field(word, "soundmark", "uk", "us"))}
             </p>
-            <div className="study-voices">
-              <VoiceButton word={word.word} type={2}>
-                英音 ▷
-              </VoiceButton>
-              <VoiceButton word={word.word} type={1}>
-                美音 ▷
-              </VoiceButton>
-            </div>
-          </>
+            {sessionMeta}
+          </div>
         )}
-      </header>
+      </header>}
       {current.type === "RECOLLECT" ? (
         revealed ? (
-          <WordContent word={word} bookId={bookId}>
+          <WordContent word={word} bookId={bookId} headingAction={back} sessionMeta={sessionMeta}>
             {controls}
           </WordContent>
         ) : (
@@ -543,6 +556,9 @@ function DailyBook({ active, bookId }) {
       ...params,
     });
   }
+  if (ready && !user) {
+    return <section id="view-daily" className="view daily-view" hidden={!active} aria-labelledby="welcome-title"><Welcome /></section>;
+  }
   let content;
   if (!ready) content = <Loading>正在确认账号…</Loading>;
   else if (!user)
@@ -614,6 +630,26 @@ function DailyBook({ active, bookId }) {
         disabled={disabled}
         answer={answer}
         active={active}
+        back={(
+          <button
+            id="daily-back"
+            className="daily-back-icon"
+            type="button"
+            aria-label="返回任务"
+            title="返回任务"
+            disabled={view.busy}
+            onClick={() => focus(false)}
+          >
+            <span aria-hidden="true">←</span>
+          </button>
+        )}
+        progress={
+          view.mode === "review"
+            ? `待复习 ${learning.reviewDue} 词`
+            : view.mode === "summary"
+              ? `待巩固 ${learning.summaryCount} 词`
+              : `今日新学 ${learning.todayLearned} / ${learning.dailyNum}`
+        }
       />
     );
   return (
@@ -623,25 +659,6 @@ function DailyBook({ active, bookId }) {
       hidden={!active}
       aria-labelledby="daily-book-name"
     >
-      <div id="daily-focus-bar" className="daily-focus-bar" hidden={!studying}>
-        <button
-          id="daily-back"
-          type="button"
-          disabled={view.busy}
-          onClick={() => focus(false)}
-        >
-          返回任务
-        </button>
-        <span id="daily-focus-progress">
-          {learning
-            ? view.mode === "review"
-              ? `待复习 ${learning.reviewDue} 词`
-              : view.mode === "summary"
-                ? `待巩固 ${learning.summaryCount} 词`
-                : `今日新学 ${learning.todayLearned} / ${learning.dailyNum}`
-            : ""}
-        </span>
-      </div>
       <Dashboard
         learning={learning}
         view={view}

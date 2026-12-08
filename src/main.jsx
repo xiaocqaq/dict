@@ -8,15 +8,15 @@ import Books from "./Books.jsx";
 import Daily from "./Daily.jsx";
 import WordContent from "./WordContent.jsx";
 import RootContent from "./RootContent.jsx";
-import { Saved, Review } from "./Collection.jsx";
 import Icon from "./Icon.jsx";
+import { Saved, Review } from "./Collection.jsx";
 import "./styles.css";
 const views = {
-  search: ["⌕", "探索单词"],
-  books: ["▤", "词书目录"],
-  saved: ["☆", "我的生词"],
-  review: ["↻", "翻卡复习"],
-  daily: ["▦", "每日学习"],
+  daily: "每日学习",
+  search: "探索单词",
+  books: "词书目录",
+  saved: "我的生词",
+  review: "翻卡复习",
 };
 function currentView() {
   const view = location.hash.slice(1).split("?")[0];
@@ -103,7 +103,7 @@ function App() {
     return () => window.removeEventListener("hashchange", update);
   }, []);
   useEffect(() => {
-    document.title = `${views[view][1]} · 词根单词`;
+    document.title = `${views[view]} · 词根单词`;
   }, [view]);
   return (
     <>
@@ -128,7 +128,7 @@ function App() {
         </a>
         <span className="nav-caption">学习空间</span>
         <nav className="navigation" aria-label="主导航">
-          {Object.entries(views).map(([key, [icon, label]]) => (
+          {Object.entries(views).map(([key, label]) => (
             <a
               key={key}
               href={`#${key}`}
@@ -142,19 +142,15 @@ function App() {
           ))}
         </nav>
         <div className="sidebar-note">
-          <span aria-hidden="true">✳</span>
-          <p>
-            理解词根，
-            <br />
-            连接每一次记忆。
-          </p>
-          <small>原账号 · 原词典 · 网页学习</small>
+          <Icon name="books" />
+          <p>理解词根，连接记忆。</p>
+          <small>每天一点，慢慢积累。</small>
         </div>
       </aside>
       <div className="workspace">
         <header className="topbar">
-          <span>
-            学习空间 <span className="muted">/</span> <b>{views[view][1]}</b>
+          <span className="topbar-label">
+            <span className="topbar-home">词根单词</span><span className="topbar-divider" aria-hidden="true">/</span><b>{views[view]}</b>
           </span>
           <button
             id="account-button"
@@ -163,7 +159,7 @@ function App() {
             onClick={() => setAccount(true)}
           >
             <span className="avatar" aria-hidden="true">
-              {user?.nickname?.slice(0, 1) || "人"}
+              {user?.nickname?.slice(0, 1) || <Icon name="account" />}
             </span>
             <span id="account-label">
               {user ? user.nickname || "我的账号" : "登录账号"}
@@ -192,7 +188,7 @@ function App() {
             />
           )}
           <footer>
-            词根单词 · 网页学习空间 <span>释义、词书与学习服务来自原接口</span>
+            <span>词根单词 · 理解，让记忆更长久。</span><span>ROOTS & WORDS</span>
           </footer>
         </main>
       </div>

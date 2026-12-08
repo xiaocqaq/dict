@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import Icon from "./Icon.jsx";
 import {
   Empty,
   ErrorState,
@@ -194,7 +195,7 @@ function SearchForm({
         <label htmlFor="search-input" className="sr-only">
           输入要查找的{KINDS[search.kind]}
         </label>
-        <span aria-hidden="true">⌕</span>
+        <Icon name="search" />
         <input
           ref={inputRef}
           id="search-input"
@@ -217,7 +218,7 @@ function SearchForm({
             input.trim() === search.query
           }
         >
-          {result.loading ? "查询中…" : "查一查 ↗"}
+          {result.loading ? "查询中…" : "搜索"}
         </button>
       </form>
       <div className="search-hints">
@@ -233,7 +234,6 @@ function SearchForm({
             {hint.query}
           </button>
         ))}
-        <span className="source-hint">查询来自原词典服务</span>
       </div>
     </div>
   );
@@ -359,9 +359,7 @@ export default function Search() {
         ) : null}
       </div>
       <div className="learning-note">
-        <span className="note-icon" aria-hidden="true">
-          ✳
-        </span>
+        <Icon name="books" />
         <div>
           <strong>理解一个词根，记住一组单词</strong>
           <p>查阅释义和构词，收藏真正想记住的词。再用翻卡，把理解变成记忆。</p>

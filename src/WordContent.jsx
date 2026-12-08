@@ -228,7 +228,7 @@ function SentenceContent({ word, bookId, source }) {
       className="study-full-section sentence-section"
       aria-busy={result.loading}
     >
-      <h3><span className="section-number" aria-hidden="true">02</span>例句与语境</h3>
+      <h3><span className="section-number" aria-hidden="true">04</span>例句与语境</h3>
       <RequestStatus result={result} />
       {content.map((item, index) => (
         <div className="sentence" key={index}>
@@ -261,7 +261,7 @@ function SentenceContent({ word, bookId, source }) {
   );
 }
 
-function WordBody({ source, word, bookId, children }) {
+function WordBody({ source, word, bookId, children, headingAction, sessionMeta }) {
   const details = useDictionaryData("wordDetails", { word, book_id: bookId });
   const roots = useDictionaryData("wordRoots", { word });
   const structure = useDictionaryData("wordStructure", { word });
@@ -290,24 +290,28 @@ function WordBody({ source, word, bookId, children }) {
       .join(" · ") || text(entry.soundmark);
   return (
     <article className="word-content">
-      <header className="word-content-header">
-        <div>
-          <h2 className="study-word" translate="no">
-            {word}
-          </h2>
-          <div className="word-pronunciation">
-            {phonetics ? <p className="phonetics">{phonetics}</p> : null}
-            <div className="detail-actions">
-              <VoiceButton word={word} type={2}>
-                英音 ▷
-              </VoiceButton>
-              <VoiceButton word={word} type={1}>
-                美音 ▷
-              </VoiceButton>
+      <header
+        className="word-content-header"
+        data-question-heading={headingAction ? "" : undefined}
+        tabIndex={headingAction ? -1 : undefined}
+      >
+        <div className="study-heading-main">
+          <div className="study-word-line">
+            {headingAction}
+            <h2 className="study-word" translate="no">
+              {word}
+            </h2>
+            <div className="study-voices" role="group" aria-label="单词发音">
+              <VoiceButton word={word} type={2} />
+              <VoiceButton word={word} type={1} />
             </div>
+            <SaveButton item={entry} />
+          </div>
+          <div className="word-pronunciation study-heading-details">
+            {phonetics ? <p className="phonetics">{phonetics}</p> : null}
+            {sessionMeta}
           </div>
         </div>
-        <SaveButton item={entry} />
       </header>
       <div className="study-detail-grid">
         <div className="study-main">
@@ -320,7 +324,21 @@ function WordBody({ source, word, bookId, children }) {
             <MeaningContent data={data} source={source} />
             <div className="study-answer-actions">{children}</div>
           </section>
-          <SentenceContent word={word} bookId={bookId} source={entry} />
+          <section
+            className="study-full-section study-etymology"
+            aria-busy={roots.loading}
+          >
+            <h3><span className="section-number" aria-hidden="true">02</span>词根与词源详解</h3>
+            <RequestStatus result={roots} />
+            <RootExplanation data={roots.data} source={entry} />
+          </section>
+        </div>
+        <aside className="study-reference" aria-label="单词解析">
+          <section className="study-full-section" aria-busy={structure.loading}>
+            <h3>构词解析</h3>
+            <RequestStatus result={structure} />
+            <StructureContent data={structure.data} source={entry} />
+          </section>
           <section
             className="study-full-section related-section"
             aria-busy={roots.loading}
@@ -329,23 +347,8 @@ function WordBody({ source, word, bookId, children }) {
             <RequestStatus result={roots} />
             <RelatedContent data={roots.data} source={entry} bookId={bookId} />
           </section>
-        </div>
-        <aside className="study-reference" aria-label="单词解析">
-          <div className="reference-heading">
-            <span className="word-kicker">从词根理解单词</span>
-            <p>串起词源，记得更牢。</p>
-          </div>
-          <section className="study-full-section" aria-busy={roots.loading}>
-            <h3>词根与词源详解</h3>
-            <RequestStatus result={roots} />
-            <RootExplanation data={roots.data} source={entry} />
-          </section>
-          <section className="study-full-section" aria-busy={structure.loading}>
-            <h3>构词解析</h3>
-            <RequestStatus result={structure} />
-            <StructureContent data={structure.data} source={entry} />
-          </section>
         </aside>
+        <SentenceContent word={word} bookId={bookId} source={entry} />
       </div>
       <p className="detail-notice">
         内容来自原词典。部分内容可能需要登录或原账号的会员权限。
@@ -354,7 +357,7 @@ function WordBody({ source, word, bookId, children }) {
   );
 }
 
-export default function WordContent({ word, bookId = "", children }) {
+export default function WordContent({ word, bookId = "", children, headingAction, sessionMeta }) {
   const { user } = useApp();
   const source = typeof word === "string" ? { word } : word || {};
   const name = text(source.word);
@@ -368,6 +371,8 @@ export default function WordContent({ word, bookId = "", children }) {
       source={source}
       word={name}
       bookId={bookId}
+      headingAction={headingAction}
+      sessionMeta={sessionMeta}
     >
       {children}
     </WordBody>
