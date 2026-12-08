@@ -18,6 +18,20 @@ const views = {
   saved: "我的生词",
   review: "翻卡复习",
 };
+const THEME_KEY = "rootwords:theme:v1";
+const THEMES = [
+  ["light", "亮色", "sun"],
+  ["dark", "暗色", "moon"],
+  ["system", "跟随系统", "display"],
+];
+function savedTheme() {
+  try {
+    const theme = localStorage.getItem(THEME_KEY);
+    return THEMES.some(([value]) => value === theme) ? theme : "system";
+  } catch {
+    return "system";
+  }
+}
 function currentView() {
   const view = location.hash.slice(1).split("?")[0];
   return Object.hasOwn(views, view) ? view : "daily";
@@ -29,6 +43,7 @@ function App() {
   const [view, setView] = useState(currentView);
   const [notice, setNotice] = useState("");
   const [account, setAccount] = useState(false);
+  const [theme, setTheme] = useState(savedTheme);
   const generation = useRef(0);
   const identity = useRef(null);
   const timer = useRef(null);
@@ -105,6 +120,26 @@ function App() {
   useEffect(() => {
     document.title = `${views[view]} · 词根单词`;
   }, [view]);
+  useEffect(() => {
+    const root = document.documentElement;
+    const system = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      root.dataset.theme = theme;
+      root.dataset.colorScheme = theme === "system" ? (system.matches ? "dark" : "light") : theme;
+    };
+    apply();
+    if (theme !== "system") return;
+    system.addEventListener("change", apply);
+    return () => system.removeEventListener("change", apply);
+  }, [theme]);
+  const chooseTheme = (next) => {
+    setTheme(next);
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {
+      notify("主题设置未能保存在此浏览器中。");
+    }
+  };
   return (
     <>
       <a
@@ -152,6 +187,14 @@ function App() {
           <span className="topbar-label">
             <span className="topbar-home">词根单词</span><span className="topbar-divider" aria-hidden="true">/</span><b>{views[view]}</b>
           </span>
+          <div className="topbar-actions">
+          <div className="theme-control" role="group" aria-label="外观主题">
+            {THEMES.map(([value, label, icon]) => (
+              <button key={value} type="button" className="theme-option" aria-label={label} title={label} aria-pressed={theme === value} onClick={() => chooseTheme(value)}>
+                <Icon name={icon} />
+              </button>
+            ))}
+          </div>
           <button
             id="account-button"
             type="button"
@@ -165,6 +208,7 @@ function App() {
               {user ? user.nickname || "我的账号" : "登录账号"}
             </span>
           </button>
+          </div>
         </header>
         <main id="main" tabIndex={-1}>
           {sessionError ? (

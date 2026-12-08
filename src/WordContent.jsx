@@ -230,6 +230,7 @@ function SentenceContent({ word, bookId, source }) {
     >
       <h3><span className="section-number" aria-hidden="true">04</span>例句与语境</h3>
       <RequestStatus result={result} />
+      <div className="sentence-list">
       {content.map((item, index) => (
         <div className="sentence" key={index}>
           <p>{typeof item === "string" ? item : text(item.sentence)}</p>
@@ -245,6 +246,7 @@ function SentenceContent({ word, bookId, source }) {
           ) : null}
         </div>
       ))}
+      </div>
       {!result.loading && !result.error && !content.length ? (
         <p className="muted">原服务暂无本页例句。</p>
       ) : null}
@@ -261,7 +263,7 @@ function SentenceContent({ word, bookId, source }) {
   );
 }
 
-function WordBody({ source, word, bookId, children, headingAction, sessionMeta }) {
+function WordBody({ source, word, bookId, children, headingAction, sessionMeta, studyMode }) {
   const details = useDictionaryData("wordDetails", { word, book_id: bookId });
   const roots = useDictionaryData("wordRoots", { word });
   const structure = useDictionaryData("wordStructure", { word });
@@ -289,7 +291,8 @@ function WordBody({ source, word, bookId, children, headingAction, sessionMeta }
       .filter(Boolean)
       .join(" · ") || text(entry.soundmark);
   return (
-    <article className="word-content">
+    <article className={`word-content${studyMode ? " word-content-study" : ""}`}>
+      <div className={studyMode ? "study-word-card" : "word-detail-card"}>
       <header
         className="word-content-header"
         data-question-heading={headingAction ? "" : undefined}
@@ -313,7 +316,26 @@ function WordBody({ source, word, bookId, children, headingAction, sessionMeta }
           </div>
         </div>
       </header>
-      <div className="study-detail-grid">
+      {studyMode ? (
+        <div className="study-detail-grid">
+          <section className="study-full-section study-meanings" aria-label="释义与词形" aria-busy={details.loading}>
+            <RequestStatus result={details} />
+            <MeaningContent data={data} source={source} />
+          </section>
+          <aside className="study-reference study-roots" aria-label="词根、词源与构词">
+            <section className="study-full-section study-etymology" aria-busy={roots.loading}>
+              <h3 className="sr-only">词根与词源</h3>
+              <RequestStatus result={roots} />
+              <RootExplanation data={roots.data} source={entry} />
+            </section>
+            <section className="study-full-section study-construction" aria-busy={structure.loading}>
+              <h3 className="sr-only">构词解析</h3>
+              <RequestStatus result={structure} />
+              <StructureContent data={structure.data} source={entry} />
+            </section>
+          </aside>
+        </div>
+      ) : <div className="study-detail-grid">
         <div className="study-main">
           <section
             className="study-full-section study-meanings"
@@ -349,7 +371,15 @@ function WordBody({ source, word, bookId, children, headingAction, sessionMeta }
           </section>
         </aside>
         <SentenceContent word={word} bookId={bookId} source={entry} />
+      </div>}
       </div>
+      {studyMode && <SentenceContent word={word} bookId={bookId} source={entry} />}
+      {studyMode && <section className="study-related-card" aria-label="同源词与派生词">
+        <h3>同源词与派生词</h3>
+        <RequestStatus result={roots} />
+        <RelatedContent data={roots.data} source={entry} bookId={bookId} />
+      </section>}
+      {studyMode && <div className="study-answer-actions">{children}</div>}
       <p className="detail-notice">
         内容来自原词典。部分内容可能需要登录或原账号的会员权限。
       </p>
@@ -357,7 +387,7 @@ function WordBody({ source, word, bookId, children, headingAction, sessionMeta }
   );
 }
 
-export default function WordContent({ word, bookId = "", children, headingAction, sessionMeta }) {
+export default function WordContent({ word, bookId = "", children, headingAction, sessionMeta, studyMode = false }) {
   const { user } = useApp();
   const source = typeof word === "string" ? { word } : word || {};
   const name = text(source.word);
@@ -373,6 +403,7 @@ export default function WordContent({ word, bookId = "", children, headingAction
       bookId={bookId}
       headingAction={headingAction}
       sessionMeta={sessionMeta}
+      studyMode={studyMode}
     >
       {children}
     </WordBody>

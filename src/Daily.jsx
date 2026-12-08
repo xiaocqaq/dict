@@ -275,13 +275,10 @@ function Question({
   current,
   choices,
   bookId,
-  date,
-  mode,
   disabled,
   answer,
   active,
   back,
-  progress,
 }) {
   const [revealed, setRevealed] = useState(false);
   const card = useRef(null);
@@ -305,15 +302,6 @@ function Question({
     text(field(word, "full_meaning", "fullMeaning", "trs", "meaning")) ||
     "暂无释义";
   const showWord = ["RECOLLECT", "SELECT_CHINESE"].includes(current.type);
-  const sessionMeta = (
-    <div className="study-session-meta">
-      <span>
-        {date} · {MODES.find((item) => item.id === mode)?.label || "学习"} ·{" "}
-        {TYPES[current.type] || current.type}
-      </span>
-      <span id="daily-focus-progress">{progress}</span>
-    </div>
-  );
   const controls = (
     <div className="daily-card-actions answer-actions">
       <button
@@ -329,7 +317,7 @@ function Question({
         disabled={disabled}
         onClick={() => answer({ known: true })}
       >
-        已经记住 ✓
+        已经记住
       </button>
     </div>
   );
@@ -365,20 +353,18 @@ function Question({
               </div>
             </>
           )}
-          {!showWord && sessionMeta}
         </div>
         {showWord && (
           <div className="study-heading-details">
             <p className="phonetics">
               {text(field(word, "soundmark", "uk", "us"))}
             </p>
-            {sessionMeta}
           </div>
         )}
       </header>}
       {current.type === "RECOLLECT" ? (
         revealed ? (
-          <WordContent word={word} bookId={bookId} headingAction={back} sessionMeta={sessionMeta}>
+          <WordContent word={word} bookId={bookId} headingAction={back} studyMode>
             {controls}
           </WordContent>
         ) : (
@@ -625,8 +611,6 @@ function DailyBook({ active, bookId }) {
         current={current}
         choices={Array.isArray(learning.choices) ? learning.choices : []}
         bookId={bookId}
-        date={learning.date}
-        mode={view.mode}
         disabled={disabled}
         answer={answer}
         active={active}
@@ -643,13 +627,6 @@ function DailyBook({ active, bookId }) {
             <span aria-hidden="true">←</span>
           </button>
         )}
-        progress={
-          view.mode === "review"
-            ? `待复习 ${learning.reviewDue} 词`
-            : view.mode === "summary"
-              ? `待巩固 ${learning.summaryCount} 词`
-              : `今日新学 ${learning.todayLearned} / ${learning.dailyNum}`
-        }
       />
     );
   return (
