@@ -14,6 +14,7 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/opt/deepseek-dsh/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell',args:['--no-sandbox','--disable-dev-shm-usage']});
 const word={word:'subway',word_id:'1',trs:'n. 地铁；地下人行通道',rootvariant:'前缀 sub- 下',etymology:'*upo',etymology_trans:'下面，从下面向上',uk:'/ˈsʌbweɪ/',us:'/ˈsʌbweɪ/'};
+const longRoot='词根-fac-、-fact-、-fect-、-fic- 做、制作、形成';
 try{
   await mkdir('artifacts',{recursive:true});
   const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];const answers=[];page.on('pageerror',e=>errors.push(e.message));
@@ -27,7 +28,7 @@ try{
       const {name,params}=body;let data=[];
       if(name==='searchWord')data=[word];
       if(name==='wordDetails')data={meanings:[{type:'n.',trs:['地铁；地下人行通道']}],plural_form:'subways'};
-      if(name==='wordRoots')data={explaination:'由 sub 和 way 组成。',structure:'sub 下 + way 路',list:[{derived_word_root:'词根 way 路',pie:'*wegh',meaning:'道路。'},{derived_word_root:'前缀 sub- 下',pie:'*upo',meaning:'下面，从下面向上'}]};
+      if(name==='wordRoots')data={explaination:'由 sub 和 way 组成。',structure:'sub 下 + way 路',list:[{derived_word_root:'词根 way 路',pie:'*wegh',meaning:'道路。'},{derived_word_root:longRoot,pie:'*upo',meaning:'下面，从下面向上'}]};
       if(name==='wordStructure')data={structure:'＝ sub下+way 路\nsubway',explanation:'地面之下的道路，引申为地铁。'};
       if(name==='sentences')data=Array.from({length:params.pageSize},(_,i)=>({sentence:'Example '+((params.page-1)*params.pageSize+i+1)+' about the subway.',translation:'地铁例句译文',location:'测试语境'}));
       if(name==='treeWords')data=params.pie_etymology==='*wegh'?[word,...['way','wayside','wayfarer','wayward'].map(word=>({word,trs:'路'}))]:[{word:'submit',trs:'v. 提交；呈递；服从'},{word:'submerge',trs:'v. 淹没'}];
@@ -73,6 +74,20 @@ try{
   await groups.nth(0).getByRole('button',{name:'词根 way 路',exact:true}).click();
   await page.locator('dialog').getByRole('button',{name:'wayward',exact:true}).waitFor();
   await page.keyboard.press('Escape');
+  await page.setViewportSize({width:320,height:720});
+  await groups.nth(1).getByRole('button',{name:longRoot,exact:true}).click();
+  const rootDialog=page.getByRole('dialog',{name:longRoot});
+  await rootDialog.getByRole('button',{name:'submerge',exact:true}).waitFor();
+  const heading=rootDialog.getByRole('heading',{name:longRoot,exact:true});
+  assert.equal(await heading.count(),1,'root title is not repeated in the body');
+  assert.ok(await heading.evaluate(e=>{const s=getComputedStyle(e);return document.activeElement===e&&s.whiteSpace==='nowrap'&&s.textOverflow==='ellipsis'&&e.scrollWidth>e.clientWidth;}),'long mobile title truncates visually and keeps focus off the close button');
+  assert.deepEqual(await rootDialog.locator('.dialog-body h2,.dialog-body h3').allTextContents(),['同源词与派生词']);
+  assert.equal(await rootDialog.locator('.dialog-body .tag,.dialog-body .muted').count(),0,'no unrelated root metadata');
+  const close=rootDialog.getByRole('button',{name:'关闭弹窗'});
+  assert.ok(await close.evaluate(e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return s.borderWidth==='0px'&&s.borderRadius==='0px'&&s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.fontSize==='18px'&&r.width>=44&&r.height>=44;}),'close icon is smaller and unframed without sacrificing touch target');
+  await page.keyboard.press('Tab');assert.ok(await close.evaluate(e=>e===document.activeElement&&getComputedStyle(e).outlineWidth!=='0px'),'keyboard focus stays visible');
+  await page.keyboard.press('Enter');assert.equal(await rootDialog.count(),0);
+  await page.setViewportSize({width:1440,height:1000});
   const save=study.locator('.word-content-header .save-button');await save.click();assert.equal(await save.getAttribute('aria-pressed'),'true');await save.click();assert.equal(await save.getAttribute('aria-pressed'),'false');await save.focus();assert.equal(await save.evaluate(e=>e===document.activeElement),true);await page.keyboard.press('Space');assert.equal(await save.getAttribute('aria-pressed'),'true');
   for(const [width,name] of [[1440,'desktop'],[390,'mobile']]){await page.setViewportSize({width,height:1000});await page.getByRole('button',{name:'暗色',exact:true}).click();await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:'artifacts/layout-2.3.6-'+name+'.png',fullPage:true});}
   await page.getByRole('button',{name:'亮色',exact:true}).click();assert.equal(await page.locator('html').getAttribute('data-color-scheme'),'light');await page.getByRole('button',{name:'跟随系统',exact:true}).click();

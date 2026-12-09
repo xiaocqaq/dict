@@ -208,7 +208,8 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .dialog-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px; background: var(--card); border-bottom: 1px solid var(--line); }
 .dialog-header-floating { position: absolute; top: 12px; right: 16px; justify-content: flex-end; padding: 0; border: 0; background: transparent; }
 .dialog-header h2 { font-size: 1.125rem; margin: 0; }
-.dialog-header button { border: 0; background: transparent; min-width: 44px; padding: 0; border-radius: 50%; font-size: 24px; }
+.dialog-header .dialog-title-single-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; outline: 0; }
+.dialog-header button { border: 0; background: transparent; flex: 0 0 44px; min-width: 44px; padding: 0; border-radius: 0; font-size: 18px; }
 .dialog-header button:hover { background: transparent; }
 .dialog-body { padding: 28px; }
 .dialog-body p { font-size: .9375rem; }

@@ -418,11 +418,13 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount, setD
         <Dialog
           wide
           titleHidden={detail.kind === "word"}
+          singleLineTitle={detail.kind === "root"}
           title={
             text(
               detail.item.word ||
                 detail.item.derived_word_root ||
                 detail.item.derivedWordRoot ||
+                detail.item.key ||
                 detail.item.pie,
             ) || "词条详情"
           }

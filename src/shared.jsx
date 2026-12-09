@@ -167,13 +167,17 @@ export function VoiceButton({ word, type = 1, children, className }) {
     </button>
   );
 }
-export function Dialog({ title, onClose, children, wide = false, titleHidden = false }) {
+export function Dialog({ title, onClose, children, wide = false, titleHidden = false, singleLineTitle = false }) {
   const ref = useRef(null);
+  const headingRef = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
     dialog.showModal();
     return () => dialog.close();
   }, []);
+  useEffect(() => {
+    if (singleLineTitle) headingRef.current?.focus({ preventScroll: true });
+  }, [singleLineTitle, title]);
   return (
     <dialog
       ref={ref}
@@ -188,7 +192,13 @@ export function Dialog({ title, onClose, children, wide = false, titleHidden = f
       aria-labelledby="dialog-title"
     >
       <header className={`dialog-header${titleHidden ? " dialog-header-floating" : ""}`}>
-        <h2 id="dialog-title" className={titleHidden ? "sr-only" : undefined}>{title}</h2>
+        <h2
+          id="dialog-title"
+          className={titleHidden ? "sr-only" : singleLineTitle ? "dialog-title-single-line" : undefined}
+          ref={headingRef}
+          tabIndex={singleLineTitle ? -1 : undefined}
+          title={singleLineTitle ? title : undefined}
+        >{title}</h2>
         <button type="button" aria-label="关闭弹窗" onClick={onClose}>
           ×
         </button>

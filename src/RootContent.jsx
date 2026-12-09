@@ -202,6 +202,15 @@ export default function RootContent({ item, kind = "root", bookId = "" }) {
     typeof item === "string" && kind === "pie"
       ? item
       : text(field(item, "pie", "pie_etymology", "pieEtymology"));
+  if (kind === "root") {
+    if (!root) return <Empty title="词条数据缺失">请关闭详情后重新选择词根。</Empty>;
+    return (
+      <section aria-label="同源词与派生词">
+        <h3>同源词与派生词</h3>
+        <RelatedWords root={root} pie={pie} bookId={bookId} />
+      </section>
+    );
+  }
   const meaning = text(
     field(
       item,
@@ -214,33 +223,22 @@ export default function RootContent({ item, kind = "root", bookId = "" }) {
     ),
   );
   const explanation = text(item?.explain);
-  const title = kind === "root" ? root : pie;
-  if (!title)
-    return <Empty title="词条数据缺失">请关闭详情后重新选择词根或词源。</Empty>;
+  if (!pie)
+    return <Empty title="词条数据缺失">请关闭详情后重新选择词源。</Empty>;
   return (
     <article className="root-content">
       <header className="detail-header">
-        <span className="tag">{kind === "root" ? "词根" : "词源"}</span>
-        <h2 translate="no">{title}</h2>
+        <span className="tag">词源</span>
+        <h2 translate="no">{pie}</h2>
       </header>
       {meaning ? <p className="word-meaning">{meaning}</p> : null}
-      {kind === "pie" && explanation && explanation !== meaning ? (
+      {explanation && explanation !== meaning ? (
         <p className="word-meaning">{explanation}</p>
       ) : null}
-      {kind === "root" ? (
-        <>
-          <p className="muted">词源 · {pie || "暂无"}</p>
-          <section className="detail-section">
-            <h3>同源词与派生词</h3>
-            <RelatedWords root={root} pie={pie} bookId={bookId} />
-          </section>
-        </>
-      ) : (
-        <section className="detail-section">
-          <h3>相关词根</h3>
-          <PieRoots pie={pie} bookId={bookId} />
-        </section>
-      )}
+      <section className="detail-section">
+        <h3>相关词根</h3>
+        <PieRoots pie={pie} bookId={bookId} />
+      </section>
     </article>
   );
 }
