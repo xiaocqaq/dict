@@ -21,6 +21,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .quiet { background: transparent; }
 .small-link { background: transparent; border-color: transparent; padding: 8px; color: var(--accent); }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+[data-question-heading]:focus { outline: none; }
 input, select { min-width: 0; min-height: 44px; max-width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: var(--card); font-size: 1rem; }
 input:disabled, select:disabled { background: var(--soft); }
 input[type=number] { width: 84px; }
@@ -386,7 +387,8 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
   .toast { left: 50%; bottom: calc(90px + var(--safe-bottom)); }
   footer { margin-top: 32px; font-size: .75rem; }
 }
-main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 120px; }
+:root:has(.daily-view.is-studying:not([hidden])) { overscroll-behavior-y: none; }
+main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 60px; }
 .is-studying .daily-card, .is-studying .daily-card.compact-study { padding: 20px; min-height: 0; }
 .is-studying .study-word { font-size: 2.5rem; margin: 8px 0; }
 .is-studying .word-content-header { gap: 12px; padding-bottom: 12px; margin-bottom: 12px; }
@@ -419,7 +421,8 @@ main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 120px; }
 .is-studying .sentence { margin: 12px 0; padding-left: 12px; }
 .is-studying .detail-notice { padding-top: 12px; margin-top: 16px; }
 @media (max-width: 700px) {
-  main:has(.daily-view.is-studying:not([hidden])) { padding: 8px 16px calc(150px + var(--safe-bottom)); }
+  /* Body already reserves the navigation and safe area. */
+  main:has(.daily-view.is-studying:not([hidden])) { min-height: 0; padding: 8px 16px 48px; }
   .is-studying .daily-card, .is-studying .daily-card.compact-study { padding: 4px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
   .is-studying .study-word { font-size: 2rem; }
   .is-studying .study-reference { padding: 12px; }
@@ -465,7 +468,6 @@ main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 120px; }
 .inline-voice-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border-radius: 50%; }
 .inline-voice-button .nav-icon { width: 14px; height: 14px; }
 .word-content-study .detail-notice { margin: 0; padding-top: 0; border: 0; text-align: center; }
-.daily-view.is-studying:not([hidden]) { padding-bottom: 60px; }
 @media (max-width: 1050px) {
   .is-studying .word-content-study .study-detail-grid { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 20px; }
   .word-content-study .sentence-list { grid-template-columns: 1fr; }
