@@ -105,7 +105,7 @@ npm test
 - `postgres.mjs`：事务、账号锁、原始ZIP、备份与旧数据迁移。
 - `sync-worker.mjs` / `dictionary.mjs`：后台调度、失败退避和只读查词缓存。
 - `src/`：React组件、共享请求与响应式样式。
-- `index.html` / `vite.config.js`：构建入口；`dist/`：首页和受限的哈希JS/CSS资源。
+- `index.html` / `vite.config.js`：构建入口；`dist/`：首页和受限的哈希JS/CSS资源。哈希资源返回一年 `immutable` 缓存并在内存中保存 br/gzip 压缩版本；首页每次从磁盘读取且 `no-store`，因此只替换 `dist/` 不重启服务也会生效。
 - `test/` / `browser-tests/`：自动化与浏览器回归。
 
 后端只允许已核实的业务路由，不能代理任意URL。原服务改变协议时需更新适配。

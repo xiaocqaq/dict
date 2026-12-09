@@ -2,6 +2,8 @@ import http from 'node:http';
 import { isIP } from 'node:net';
 import { randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { brotliCompress, gzip, constants as zlibConstants } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { ApiError, routes, callUpstream, validateParams, publicUser } from './api.mjs';
@@ -20,6 +22,32 @@ const staticFiles = new Map([
   ['/icon-192.png', ['icon-192.png', 'image/png']],
   ['/icon-512.png', ['icon-512.png', 'image/png']],
 ]);
+const compressBrotli = promisify(brotliCompress); const compressGzip = promisify(gzip);
+// Hashed build assets never change under the same name, so their bytes and compressed forms are cached.
+// index.html is still read from disk each time: deployments replace dist/ without restarting.
+const assetCache = new Map();
+function readAsset(name) {
+  let entry = assetCache.get(name);
+  if (!entry) {
+    entry = readFile(new URL(`./dist/${name}`, import.meta.url)).then(async raw => ({
+      raw,
+      br: await compressBrotli(raw, {params: {[zlibConstants.BROTLI_PARAM_QUALITY]: 9, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length}}),
+      gzip: await compressGzip(raw, {level: 9}),
+    }));
+    entry.catch(() => assetCache.delete(name));
+    assetCache.set(name, entry);
+  }
+  return entry;
+}
+function acceptedEncoding(header = '') {
+  const accepted = new Set();
+  for (const part of String(header).toLowerCase().split(',')) {
+    const [token, ...params] = part.trim().split(';');
+    const q = params.map(p => /^\s*q=([0-9.]+)\s*$/.exec(p)?.[1]).find(Boolean);
+    if (token && (q === undefined || Number(q) > 0)) accepted.add(token.trim());
+  }
+  return accepted.has('br') ? 'br' : accepted.has('gzip') ? 'gzip' : '';
+}
 
 async function readJson(req) {
   if ((req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') throw new ApiError('请求必须使用 JSON', 415);
@@ -99,6 +127,15 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         const asset = new RegExp('^/assets/[A-Za-z0-9_-]+[.](js|css)$').exec(url.pathname);
         const entry = staticFiles.get(url.pathname) || (asset ? [url.pathname.slice(1), asset[1] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null);
         if (!entry) throw new ApiError('页面不存在', 404);
+        if (asset) {
+          let cached;
+          try { cached = await readAsset(entry[0]); }
+          catch (error) { if (error.code === 'ENOENT') throw new ApiError('页面不存在', 404); throw error; }
+          const encoding = acceptedEncoding(req.headers['accept-encoding']);
+          const body = encoding ? cached[encoding] : cached.raw;
+          res.writeHead(200, {'Content-Type': entry[1], 'Cache-Control': 'public, max-age=31536000, immutable', Vary: 'Accept-Encoding', 'Content-Length': body.length, ...(encoding ? {'Content-Encoding': encoding} : {})});
+          res.end(req.method === 'HEAD' ? undefined : body); return;
+        }
         let body;
         try { body = await readFile(new URL(`./dist/${entry[0]}`, import.meta.url)); }
         catch (error) { if (error.code === 'ENOENT') throw new ApiError('页面不存在', 404); throw error; }

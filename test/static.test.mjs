@@ -38,13 +38,21 @@ test("built React entry and hashed assets load; source paths stay private", asyn
   ].map((m) => m[1]);
   assert.ok(assets.length >= 2);
   for (const path of assets) {
-    const response = await fetch(origin + path);
+    const response = await fetch(origin + path, { headers: { "accept-encoding": "gzip, br" } });
     assert.equal(response.status, 200);
     assert.match(
       response.headers.get("content-type"),
       path.endsWith(".js") ? /javascript/ : /css/,
     );
+    assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable");
+    assert.equal(response.headers.get("content-encoding"), "br");
+    const raw = await fetch(origin + path, { headers: { "accept-encoding": "identity" } });
+    assert.equal(raw.headers.get("content-encoding"), null);
+    assert.equal(await raw.text(), await response.text());
+    const gzipped = await fetch(origin + path, { headers: { "accept-encoding": "gzip, br;q=0" } });
+    assert.equal(gzipped.headers.get("content-encoding"), "gzip");
   }
+  assert.equal(res.headers.get("cache-control"), "no-store");
   for (const path of [
     "/src/main.jsx",
     "/app.js",

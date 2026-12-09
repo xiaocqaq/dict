@@ -223,3 +223,24 @@ test('legacy loader retains the old signature and reauthorizes even on an in-mem
   h.state.status = 403;
   await assert.rejects(loadBookWords(bookId, session, h.upstream, h.fetcher), status(403));
 });
+
+test('local accounts reuse the newest cached book in memory until the TTL expires', async () => {
+  const state = {now: 1000, reads: 0, words};
+  const storage = {getBook: async () => null, putBook: async () => {}, async getLatestBook(bookId) {
+    state.reads++; await new Promise(resolve => setTimeout(resolve, 5));
+    return bookId === 'missing' ? null : state.words;
+  }};
+  const loader = createBookLoader({storage, clock: () => state.now, authorizationTtl: 1000});
+  const local = {user: {id: 'u', local: true}};
+  const [first, second] = await Promise.all([loader('book', local), loader('book', local)]);
+  assert.equal(first, words); assert.equal(second, words); assert.equal(state.reads, 1);
+  assert.equal(await loader('book', local), words); assert.equal(state.reads, 1);
+  state.now += 1000; state.words = [words[0]];
+  assert.deepEqual(await loader('book', local), [words[0]]); assert.equal(state.reads, 2);
+  await assert.rejects(loader('missing', local), status(404));
+  await assert.rejects(loader('missing', local), status(404));
+  assert.equal(state.reads, 4);
+  const uncached = createBookLoader({storage, clock: () => state.now, authorizationTtl: 0});
+  await uncached('book', local); await uncached('book', local);
+  assert.equal(state.reads, 6);
+});

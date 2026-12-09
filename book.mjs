@@ -78,11 +78,20 @@ export function createBookLoader({storage, fetcher = fetch, clock = Date.now, au
   if (!Number.isFinite(authorizationTtl) || authorizationTtl < 0) throw new TypeError('Invalid book authorization TTL');
   const ttl = Math.min(authorizationTtl, 300000);
   const authorizations = new Map(); const authorizing = new Map(); const loading = new Map();
+  // Local accounts read the newest cached copy; keep a few books in memory so polling does not re-read JSONB.
+  const localBooks = new Map(); const localLoading = new Map();
   return async function(bookId, session, upstream) {
     if (session?.user?.local === true) {
       if (typeof storage.getLatestBook !== 'function') throw new ApiError('本机词书缓存服务未配置', 503);
-      const cached = await storage.getLatestBook(bookId);
-      if (Array.isArray(cached) && cached.length) return cached;
+      const hit = localBooks.get(bookId);
+      if (hit && clock() < hit.expiresAt) return hit.words;
+      const cached = await singleFlight(localLoading, bookId, 32, () => storage.getLatestBook(bookId));
+      if (Array.isArray(cached) && cached.length) {
+        localBooks.delete(bookId);
+        while (localBooks.size >= 4) localBooks.delete(localBooks.keys().next().value);
+        if (ttl > 0) localBooks.set(bookId, {words: cached, expiresAt: clock() + ttl});
+        return cached;
+      }
       throw new ApiError('本机尚未缓存这本词书，请选择已缓存词书', 404);
     }
     if (!session?.user?.id || typeof session.user.token !== 'string' || !session.user.token) throw new ApiError('请先登录原账号', 401);
@@ -108,6 +117,7 @@ export function createBookLoader({storage, fetcher = fetch, clock = Date.now, au
         if (cached) return cached;
         const words = await downloadBook(info, fetcher);
         await storage.putBook(bookId, info.md5, words);
+        localBooks.delete(bookId);
         return words;
       });
     } catch (error) {

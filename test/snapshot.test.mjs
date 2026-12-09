@@ -36,3 +36,22 @@ test('decoder rejects corrupted CRC, duplicate or missing entries, wrong book an
   assert.throws(() => decodeSnapshot(good,'other'),/book_id/);
   const unsupported = emptySnapshot('book'); unsupported.config.version = 2; assert.throws(() => encodeSnapshot(unsupported),/config/);
 });
+
+test('validateSnapshot matches encoder checks and can leave omitted dates untouched', async () => {
+  const {validateSnapshot} = await import('../snapshot.mjs');
+  const snapshot = emptySnapshot('book');
+  snapshot.LearningDataTable = [{wordId:'word',list:1,reviewTimes:0,learnWrong:0,reviewWrong1:0,reviewWrong2:0,reviewWrong3:0,reviewWrong4:0,reviewWrong5:0}];
+  validateSnapshot(snapshot, {fill: false});
+  assert.equal(Object.hasOwn(snapshot.LearningDataTable[0], 'learnDate'), false);
+  validateSnapshot(snapshot);
+  assert.equal(snapshot.LearningDataTable[0].learnDate, null);
+  const extra = emptySnapshot('book'); extra.LearningDataTable = [{...snapshot.LearningDataTable[0], surprise: 1}];
+  assert.throws(() => validateSnapshot(extra, {fill: false}), /fields/);
+  const missing = emptySnapshot('book'); const {list, ...row} = snapshot.LearningDataTable[0]; missing.LearningDataTable = [row];
+  assert.throws(() => validateSnapshot(missing), /fields/);
+  const badDate = emptySnapshot('book'); badDate.LearningDataTable = [{...snapshot.LearningDataTable[0], reviewDate2: 5}];
+  assert.throws(() => validateSnapshot(badDate, {fill: false}), /reviewDate2/);
+  const huge = emptySnapshot('book'); huge.learned_words = [String('x').repeat(21 * 1024 * 1024)];
+  assert.throws(() => validateSnapshot(huge), /20 MiB/);
+  assert.throws(() => encodeSnapshot(huge), /20 MiB/);
+});

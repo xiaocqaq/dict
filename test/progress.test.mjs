@@ -105,8 +105,11 @@ test('store isolates users and books with private atomic records and rejects dam
   const paths = await files(); assert.equal(paths.length, 2);
   const target = join(directory, digest(42), digest('book'), 'record.json');
   assert.ok(paths.includes(target));
-  for (const path of [directory, join(directory, digest(42)), join(directory, digest(42), digest('book'))]) assert.equal((await stat(path)).mode & 0o777, 0o700);
-  for (const path of paths) assert.equal((await stat(path)).mode & 0o777, 0o600);
+  // Windows does not implement POSIX permission bits.
+  if (process.platform !== 'win32') {
+    for (const path of [directory, join(directory, digest(42)), join(directory, digest(42), digest('book'))]) assert.equal((await stat(path)).mode & 0o777, 0o700);
+    for (const path of paths) assert.equal((await stat(path)).mode & 0o777, 0o600);
+  }
   await assert.rejects(store.load(42, '../../escape'), status(400));
   await writeFile(target, 'broken data');
   await assert.rejects(store.load(42, 'book'), status(500));
