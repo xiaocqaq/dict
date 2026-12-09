@@ -392,6 +392,7 @@ function BooksContent({
   secondary,
   catalogReady,
   listing,
+  list,
   onDetails,
   onShelf,
 }) {
@@ -412,7 +413,6 @@ function BooksContent({
   }
   if (listing.loading) return <Loading>正在载入词书…</Loading>;
   if (listing.error) return <BookError resource={listing} />;
-  const list = rows(listing.data).slice(0, PAGE_SIZE);
   if (!list.length)
     return (
       <Empty title="这里还没有词书">
@@ -480,7 +480,7 @@ export default function Books({ active }) {
   const listing = useBookRequest(
     source === "shelf" ? "myBooks" : "books",
     source === "shelf"
-      ? { type: 3, page: selected.page, size: PAGE_SIZE }
+      ? user?.local ? {} : { type: 3, page: selected.page, size: PAGE_SIZE }
       : { category_id: secondaryId, page: selected.page, size: PAGE_SIZE },
     active && ready && (source === "shelf" ? Boolean(user) : catalogReady),
   );
@@ -509,7 +509,11 @@ export default function Books({ active }) {
     secondary.reload();
     listing.reload();
   }
-  const list = rows(listing.data).slice(0, PAGE_SIZE);
+  const items = rows(listing.data);
+  const lastPage = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const page = user?.local ? Math.min(selected.page, lastPage) : selected.page;
+  const offset = user?.local ? (page - 1) * PAGE_SIZE : 0;
+  const list = items.slice(offset, offset + PAGE_SIZE);
   const showPager =
     ready &&
     (source === "shelf" ? Boolean(user) : catalogReady) &&
@@ -599,6 +603,7 @@ export default function Books({ active }) {
           secondary={secondary}
           catalogReady={catalogReady}
           listing={listing}
+          list={list}
           onDetails={setDetails}
           onShelf={mutation.open}
         />
@@ -606,10 +611,8 @@ export default function Books({ active }) {
       <div id="book-pages">
         {showPager ? (
           <Pager
-            page={selected.page}
-            hasNext={
-              hasMore(listing.data, list, PAGE_SIZE) && selected.page < 100000
-            }
+            page={page}
+            hasNext={user?.local ? page < lastPage : hasMore(listing.data, list, PAGE_SIZE) && page < 100000}
             onPage={(page) =>
               setSelected((previous) => ({ ...previous, page }))
             }

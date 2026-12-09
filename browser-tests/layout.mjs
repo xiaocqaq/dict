@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile, mkdir} from 'node:fs/promises';
-import {resolve, extname} from 'node:path';
+import {resolve, extname, sep} from 'node:path';
 import {chromium} from 'playwright-core';
 const root=resolve('dist');
 const server=createServer(async(req,res)=>{
   const pathname=new URL(req.url,'http://localhost').pathname;
   const file=resolve(root,pathname==='/'?'index.html':pathname.slice(1));
-  if(!file.startsWith(root+'/')){res.writeHead(403).end();return;}
+  if(!file.startsWith(root+sep)){res.writeHead(403).end();return;}
   try{res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}
   catch{res.writeHead(404).end();}
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
-const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/opt/deepseek-dsh/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell',args:['--no-sandbox','--disable-dev-shm-usage']});
+const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--disable-dev-shm-usage']});
 const word={word:'subway',word_id:'1',trs:'n. 地铁；地下人行通道',rootvariant:'前缀 sub- 下',etymology:'*upo',etymology_trans:'下面，从下面向上',uk:'/ˈsʌbweɪ/',us:'/ˈsʌbweɪ/'};
 const longRoot='词根-fac-、-fact-、-fect-、-fic- 做、制作、形成';
 try{
@@ -84,7 +84,7 @@ try{
     else{assert.ok(Math.abs(boxes.meaning.top-boxes.roots.top)<2);assert.ok(boxes.sentence.top>boxes.meaning.bottom);assert.ok(Math.abs(boxes.sentence.x-boxes.meaning.x)<2);assert.ok(Math.abs(boxes.sentence.width-boxes.meaning.width)<2,'sentences stay within the meaning column');assert.ok(boxes.related.x>boxes.meaning.x,'related words share the right analysis region');}
     assert.ok(boxes.related.top>=boxes.roots.top&&boxes.related.bottom<=boxes.roots.bottom,'related words stay inside root analysis');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'no horizontal overflow at '+width);
-    assert.equal(await page.locator('.topbar').evaluate(e=>e.getBoundingClientRect().height),width<=700?47:44,'compact topbar');
+    assert.equal(await page.locator('.topbar').evaluate(e=>e.getBoundingClientRect().height),width<=700?59:44,'compact topbar accommodates mobile touch targets');
     assert.equal(await study.locator('.study-word').first().evaluate(e=>getComputedStyle(e).fontFamily),await page.locator('html').evaluate(e=>getComputedStyle(e).fontFamily),'study word uses the global sans-serif stack');
     assert.equal(await study.locator('.related-words .word-link').first().evaluate(e=>getComputedStyle(e).fontFamily),await page.locator('html').evaluate(e=>getComputedStyle(e).fontFamily),'word links use the global sans-serif stack');
      if(width<=700){const dock=await page.locator('.sidebar').evaluate(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return{bottom:r.bottom,position:s.position,offset:s.bottom,paddingBottom:s.paddingBottom};});assert.equal(dock.bottom,1000,'mobile navigation reaches viewport bottom with safe-area inset');assert.equal(dock.position,'fixed');assert.equal(dock.offset,'0px','dock is pinned to the screen edge');assert.equal(dock.paddingBottom,'34px','safe-area inset stays inside dock');}

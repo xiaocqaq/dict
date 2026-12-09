@@ -37,6 +37,18 @@ function validateBatch(snapshot, words) {
   }
 }
 
+function expiredBatch(snapshot, words, today) {
+  const previous = latestProgress(snapshot);
+  if (!snapshot.BatchTable.length || !previous || previous.date >= today || !Object.values(STAGES).includes(previous.stage)) return false;
+  try { validateBatch(snapshot, words); } catch { return false; }
+  return true;
+}
+
+function clearDailyTasks(snapshot) {
+  snapshot.TodayTaskTable = [];
+  snapshot.BatchTable = [];
+}
+
 function markProgress(snapshot, today, mode) {
   const row = snapshot.CleanUpRecordTable.findLast(row => row.date === today);
   if (row) row.stage = STAGES[mode];
@@ -71,22 +83,30 @@ function reviewGroups(snapshot, words, today) {
   return groups;
 }
 
-export function dueReviewCards(snapshot, words, now = Date.now()) {
-  const rows = reviewGroups(snapshot, words, dayString(now))[0] || [];
+function nextReviewGroup(snapshot, words, today) {
+  const rows = reviewGroups(snapshot, words, today)[0] || [];
   if (!rows.length) return [];
-  const list = Math.min(...rows.map(row => row.list));
+  const list = rows.reduce((min, row) => Math.min(min, row.list), Infinity);
+  const needsPractice = row => row.reviewWrong1 + row.reviewWrong2 + row.reviewWrong3 + row.reviewWrong4 + row.reviewWrong5 + row.learnWrong;
+  return rows.filter(row => row.list === list).sort((a, b) => needsPractice(b) - needsPractice(a));
+}
+
+export function dueReviewCards(snapshot, words, now = Date.now()) {
+  const rows = nextReviewGroup(snapshot, words, dayString(now));
+  if (!rows.length) return [];
   const byId = new Map(words.map(word => [word.word_id, word]));
-  return rows.filter(row => row.list === list).map(row => byId.get(row.wordId)).filter(Boolean);
+  return rows.map(row => byId.get(row.wordId)).filter(Boolean);
 }
 
 export function answerReviewCard(snapshot, words, {wordId, known}, now = Date.now()) {
   if (typeof wordId !== 'string' || typeof known !== 'boolean') throw new Error('翻卡回答格式无效');
   const today = dayString(now);
-  if (snapshot.BatchTable.length) throw new Error('请先完成当前每日学习任务');
+  if (snapshot.BatchTable.length && !expiredBatch(snapshot, words, today)) throw new Error('请先完成当前每日学习任务');
   if (!dueReviewCards(snapshot, words, now).some(word => word.word_id === wordId)) throw new Error('这张卡片已不在到期复习队列中');
   const row = snapshot.LearningDataTable.find(item => item.wordId === wordId);
   const round = row.reviewTimes + 1;
   if (round > snapshot.BookAlgorithmTable.ReviewTimes || round > 5) throw new Error('复习轮数已完成');
+  if (latestProgress(snapshot)?.date < today) clearDailyTasks(snapshot);
   if (known) row.reviewTimes = round;
   row[`reviewDate${round}`] = today;
   if (!known) {
@@ -108,7 +128,7 @@ function exerciseTypes(snapshot, mode) {
 export function getLearningState(snapshot, words, now = Date.now()) {
   const date = dayString(now);
   const todayLearned = snapshot.LearningDataTable.filter(row => row.learnDate === date).length;
-  const batch = snapshot.BatchTable[0];
+  const batch = expiredBatch(snapshot, words, date) ? null : snapshot.BatchTable[0];
   const pending = modeOf(snapshot, date) === 'new' ? new Set(snapshot.BatchTable.map(task => task.wordId)) : new Set();
   const unfinished = snapshot.LearningDataTable.filter(row => row.learnDate === date && pending.has(row.wordId)).length;
   return {
@@ -131,11 +151,7 @@ export function nextTask(snapshot, words, mode = 'new', now = Date.now()) {
   }
   if (previous?.date > today) throw new Error('学习任务日期晚于今天，原数据已保留');
   if (snapshot.BatchTable.length && !previous) throw new Error('学习任务日期未知，导入批次已保留');
-  if (previous && previous.date < today) {
-    snapshot.TodayTaskTable = [];
-    snapshot.BatchTable = [];
-    snapshot.SummaryTable = [];
-  }
+  if (previous && previous.date < today) clearDailyTasks(snapshot);
   if (snapshot.BatchTable.length) return getLearningState(snapshot, words, now);
   const types = exerciseTypes(snapshot, mode);
   let ids;
@@ -150,9 +166,7 @@ export function nextTask(snapshot, words, mode = 'new', now = Date.now()) {
     }
     ids = snapshot.TodayTaskTable.filter(row => eligible.has(row.wordId)).slice(0, Math.min(8, state.newRemaining)).map(row => row.wordId);
   } else if (mode === 'review') {
-    const rows = reviewGroups(snapshot, words, today)[0] || [];
-    const list = rows.length ? Math.min(...rows.map(row => row.list)) : null;
-    ids = rows.filter(row => row.list === list).map(row => row.wordId);
+    ids = nextReviewGroup(snapshot, words, today).map(row => row.wordId);
   } else {
     const present = new Set(words.map(word => word.word_id));
     ids = [...new Set(snapshot.SummaryTable.map(row => row.wordId))].filter(id => present.has(id));
@@ -199,11 +213,16 @@ export function answerTask(snapshot, words, answer, now = Date.now()) {
     const alreadyReviewed = row.reviewTimes > 0 && row[`reviewDate${row.reviewTimes}`] === today;
     const round = alreadyReviewed ? row.reviewTimes : row.reviewTimes + 1;
     if (round > 5) throw new Error('复习轮数已完成，导入批次已保留');
-    if (!answer.known) row[`reviewWrong${round}`]++;
+    const attempted = `reviewDate${round}`;
+    // A date on an unpassed round records a miss, including across reloads mid-batch.
+    if (!answer.known) {
+      row[`reviewWrong${round}`]++;
+      row[attempted] = today;
+    }
     const remaining = snapshot.BatchTable.slice(1).some(task => task.wordId === current.wordId);
     if (!remaining && !alreadyReviewed && row.learnDate !== today) {
-      row.reviewTimes = round;
-      row[`reviewDate${round}`] = today;
+      if (row[attempted] !== today) row.reviewTimes = round;
+      row[attempted] = today;
     }
   }
   if (!answer.known && !snapshot.SummaryTable.some(row => row.wordId === current.wordId)) {

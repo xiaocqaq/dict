@@ -2,7 +2,7 @@ import {createHash, createHmac, randomBytes} from 'node:crypto';
 import {mkdir, chmod, open, readFile, rename, unlink} from 'node:fs/promises';
 import {join, resolve as resolvePath} from 'node:path';
 import {ApiError} from './api.mjs';
-import {emptySnapshot, encodeSnapshot, decodeSnapshot} from './snapshot.mjs';
+import {emptySnapshot, encodeSnapshot, decodeSnapshot, validateSnapshot} from './snapshot.mjs';
 import {syncFailure} from './sync-worker.mjs';
 
 const HOST = 'root-words.oss-cn-zhangjiakou.aliyuncs.com';
@@ -20,7 +20,7 @@ function checkedRecord(record, bookId) {
       !Number.isSafeInteger(record.revision) || record.revision < 0 || !Number.isFinite(time(record.lastAck)) || time(record.lastAck) < 0) {
     throw new ApiError('本地学习进度格式错误', 500);
   }
-  encodeSnapshot(record.snapshot);
+  validateSnapshot(record.snapshot);
   if (record.cloudStamp !== undefined && !/^[a-f0-9]{64}$/.test(record.cloudStamp)) throw new ApiError('本地云版本标记无效', 500);
   return {snapshot: record.snapshot, lastAck: record.lastAck, dirty: record.dirty, revision: record.revision, ...(record.cloudStamp ? {cloudStamp: record.cloudStamp} : {})};
 }

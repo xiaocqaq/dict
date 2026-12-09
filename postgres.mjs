@@ -6,7 +6,7 @@ import {lstat, open, readdir, realpath} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import pg from 'pg';
 import {ApiError} from './api.mjs';
-import {encodeSnapshot} from './snapshot.mjs';
+import {validateSnapshot} from './snapshot.mjs';
 
 const transactions = new AsyncLocalStorage();
 const scrypt = promisify(scryptCallback);
@@ -51,8 +51,8 @@ function checkedRecord(record, bookId) {
       (record.cloudStamp !== undefined && (typeof record.cloudStamp !== 'string' || !HASH.test(record.cloudStamp)))) {
     throw new ApiError('本地学习进度格式错误', 500);
   }
-  // Snapshot validation fills omitted nullable dates; leave the caller's object intact.
-  encodeSnapshot(structuredClone(record.snapshot));
+  // Validate without filling omitted nullable dates; leave the caller's object intact.
+  validateSnapshot(record.snapshot, {fill: false});
   return record;
 }
 function checkedSource(source) {
@@ -315,6 +315,15 @@ export async function createPostgresStorage({connectionString = process.env.DATA
     `, [hash(scope), name, hash(key), clock()]);
     return rows.length ? {result: rows[0].result, expiresAt: Number(rows[0].expires_at)} : null;
   }
+  // Expired lookups are never read again; purge them at most every ten minutes, outside any caller transaction.
+  let lastPurge = 0;
+  function purgeLookups() {
+    const now = clock();
+    if (now - lastPurge < 600000) return;
+    lastPurge = now;
+    database.query('DELETE FROM rootwords_lookup WHERE expires_at <= $1', [now])
+      .catch(() => console.error('PostgreSQL lookup cleanup failed'));
+  }
   async function putLookup(scope, name, key, result, expiresAt) {
     const client = lookupConnection(scope, name, key);
     if (!Number.isSafeInteger(expiresAt) || expiresAt < 0 || result === undefined) throw new ApiError('查询缓存内容无效');
@@ -322,6 +331,7 @@ export async function createPostgresStorage({connectionString = process.env.DATA
       INSERT INTO rootwords_lookup (scope_key, name, cache_key, result, expires_at) VALUES ($1, $2, $3, $4::jsonb, $5)
       ON CONFLICT (scope_key, name, cache_key) DO UPDATE SET result = EXCLUDED.result, expires_at = EXCLUDED.expires_at
     `, [hash(scope), name, hash(key), JSON.stringify(result), expiresAt]);
+    if (!closing) purgeLookups();
   }
 
   async function importLegacy(directory) {

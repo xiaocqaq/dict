@@ -1,4 +1,4 @@
-import { inflateRawSync } from 'node:zlib';
+import { crc32, inflateRawSync } from 'node:zlib';
 
 const MAX_UNCOMPRESSED = 20 * 1024 * 1024;
 const FILES = [
@@ -15,18 +15,14 @@ const ALGORITHM_FIELDS = [
   ...['isRecollect', 'isSpell', 'isSelectChinese', 'isSelectWord', 'isSelectByVoice']
     .flatMap(name => [`${name}InLearn`, `${name}InReview`]),
 ];
+const LEARNING_KEYS = new Set(LEARNING_FIELDS);
+const NULLABLE_DATES = LEARNING_FIELDS.filter(key => key === 'learnDate' || key.startsWith('reviewDate'));
+const REQUIRED_LEARNING = LEARNING_FIELDS.filter(key => !NULLABLE_DATES.includes(key));
+const REVIEW_WRONG = LEARNING_FIELDS.filter(key => key.startsWith('reviewWrong'));
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', {fatal: true});
 
 function fail(message) { throw new Error(`Invalid snapshot: ${message}`); }
-function crc32(bytes) {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
 function object(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label} must be an object`);
   return value;
@@ -36,7 +32,8 @@ function exactKeys(value, keys, label) {
   if (Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value, key))) fail(`${label} fields are invalid`);
 }
 function integer(value) { return Number.isSafeInteger(value); }
-function validate(snapshot) {
+// fill=true writes null into omitted nullable dates (Gson omits nulls); fill=false checks without mutating.
+function validate(snapshot, fill = true) {
   object(snapshot, 'root');
   if (Object.keys(snapshot).length !== FILES.length) fail('root files are invalid');
   const expected = FILES.map(file => file.slice(0, -5));
@@ -51,12 +48,13 @@ function validate(snapshot) {
       ALGORITHM_FIELDS.slice(6).some(key => typeof algorithm[key] !== 'boolean')) fail('algorithm values are invalid');
   if (!Array.isArray(learning) || !Array.isArray(batch) || !Array.isArray(summary) || !Array.isArray(today) || !Array.isArray(cleanup)) fail('table must be an array');
   for (const row of learning) {
-    for (const key of LEARNING_FIELDS.filter(key => key === 'learnDate' || key.startsWith('reviewDate'))) if (!Object.hasOwn(row, key)) row[key] = null;
-    exactKeys(row, LEARNING_FIELDS, 'LearningDataTable row');
+    object(row, 'LearningDataTable row');
+    if (fill) for (const key of NULLABLE_DATES) if (!Object.hasOwn(row, key)) row[key] = null;
+    if (Object.keys(row).some(key => !LEARNING_KEYS.has(key)) || REQUIRED_LEARNING.some(key => !Object.hasOwn(row, key))) fail('LearningDataTable row fields are invalid');
     if (typeof row.wordId !== 'string' || !integer(row.list) || !integer(row.reviewTimes) || !integer(row.learnWrong) ||
-        LEARNING_FIELDS.filter(key => key.startsWith('reviewWrong')).some(key => !integer(row[key]))) fail('learning row values are invalid');
-    for (const key of LEARNING_FIELDS.filter(key => key === 'learnDate' || key.startsWith('reviewDate'))) {
-      if (row[key] !== null && typeof row[key] !== 'string') fail(`learning ${key} must be a string or null`);
+        REVIEW_WRONG.some(key => !integer(row[key]))) fail('learning row values are invalid');
+    for (const key of NULLABLE_DATES) {
+      if (row[key] !== undefined && row[key] !== null && typeof row[key] !== 'string') fail(`learning ${key} must be a string or null`);
     }
   }
   for (const row of batch) { exactKeys(row, ['wordId', 'type'], 'BatchTable row'); if (typeof row.wordId !== 'string' || typeof row.type !== 'string') fail('batch row values are invalid'); }
@@ -79,6 +77,17 @@ export function emptySnapshot(bookId, dailyNum = 10) {
   return {config: {version: 1, book_id: bookId, daily_num: dailyNum}, BookAlgorithmTable: algorithm,
     LearningDataTable: [], BatchTable: [], SummaryTable: [], TodayTaskTable: [], CleanUpRecordTable: [],
     learned_words: [], collect_words: [], simple_words: []};
+}
+
+// Same checks as encodeSnapshot (including the 20 MiB limit) without building the ZIP.
+export function validateSnapshot(snapshot, {fill = true} = {}) {
+  validate(snapshot, fill);
+  let total = 0;
+  for (const filename of FILES) {
+    total += Buffer.byteLength(JSON.stringify(snapshot[filename.slice(0, -5)]));
+    if (total > MAX_UNCOMPRESSED) fail('uncompressed data exceeds 20 MiB');
+  }
+  return snapshot;
 }
 
 export function encodeSnapshot(snapshot) {

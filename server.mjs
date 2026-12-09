@@ -2,6 +2,8 @@ import http from 'node:http';
 import { isIP } from 'node:net';
 import { randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { brotliCompress, gzip, constants as zlibConstants } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { ApiError, routes, callUpstream, validateParams, publicUser } from './api.mjs';
@@ -20,6 +22,32 @@ const staticFiles = new Map([
   ['/icon-192.png', ['icon-192.png', 'image/png']],
   ['/icon-512.png', ['icon-512.png', 'image/png']],
 ]);
+const compressBrotli = promisify(brotliCompress); const compressGzip = promisify(gzip);
+// Hashed build assets never change under the same name, so their bytes and compressed forms are cached.
+// index.html is still read from disk each time: deployments replace dist/ without restarting.
+const assetCache = new Map();
+function readAsset(name) {
+  let entry = assetCache.get(name);
+  if (!entry) {
+    entry = readFile(new URL(`./dist/${name}`, import.meta.url)).then(async raw => ({
+      raw,
+      br: await compressBrotli(raw, {params: {[zlibConstants.BROTLI_PARAM_QUALITY]: 9, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length}}),
+      gzip: await compressGzip(raw, {level: 9}),
+    }));
+    entry.catch(() => assetCache.delete(name));
+    assetCache.set(name, entry);
+  }
+  return entry;
+}
+function acceptedEncoding(header = '') {
+  const accepted = new Set();
+  for (const part of String(header).toLowerCase().split(',')) {
+    const [token, ...params] = part.trim().split(';');
+    const q = params.map(p => /^\s*q=([0-9.]+)\s*$/.exec(p)?.[1]).find(Boolean);
+    if (token && (q === undefined || Number(q) > 0)) accepted.add(token.trim());
+  }
+  return accepted.has('br') ? 'br' : accepted.has('gzip') ? 'gzip' : '';
+}
 
 async function readJson(req) {
   if ((req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') throw new ApiError('请求必须使用 JSON', 415);
@@ -99,6 +127,15 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         const asset = new RegExp('^/assets/[A-Za-z0-9_-]+[.](js|css)$').exec(url.pathname);
         const entry = staticFiles.get(url.pathname) || (asset ? [url.pathname.slice(1), asset[1] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null);
         if (!entry) throw new ApiError('页面不存在', 404);
+        if (asset) {
+          let cached;
+          try { cached = await readAsset(entry[0]); }
+          catch (error) { if (error.code === 'ENOENT') throw new ApiError('页面不存在', 404); throw error; }
+          const encoding = acceptedEncoding(req.headers['accept-encoding']);
+          const body = encoding ? cached[encoding] : cached.raw;
+          res.writeHead(200, {'Content-Type': entry[1], 'Cache-Control': 'public, max-age=31536000, immutable', Vary: 'Accept-Encoding', 'Content-Length': body.length, ...(encoding ? {'Content-Encoding': encoding} : {})});
+          res.end(req.method === 'HEAD' ? undefined : body); return;
+        }
         let body;
         try { body = await readFile(new URL(`./dist/${entry[0]}`, import.meta.url)); }
         catch (error) { if (error.code === 'ENOENT') throw new ApiError('页面不存在', 404); throw error; }
@@ -264,11 +301,12 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         const result = await progressStore.withLock(userId, bookId, async () => {
           ensureCurrent();
           let record = await progressStore.load(userId, bookId); ensureCurrent();
+          const now = clock();
           if (body.action !== 'sync') {
             if (!['state', 'review-cards'].includes(body.action) && body.revision !== record.revision) throw new ApiError('学习状态已更新，请刷新后继续', 409);
             const snapshot = record.snapshot;
             try {
-            if (body.action === 'next') nextTask(snapshot, words, body.mode, clock());
+            if (body.action === 'next') nextTask(snapshot, words, body.mode, now);
             else if (body.action === 'answer') {
               const current = snapshot.BatchTable[0]; if (!current) throw new ApiError('当前没有待完成的练习', 409);
               if (body.wordId !== current.wordId || body.type !== current.type) throw new ApiError('学习任务已改变，请刷新后继续', 409);
@@ -277,12 +315,12 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
               else if (current.type === 'SPELL') known = typeof body.answerText === 'string' && body.answerText.trim().toLocaleLowerCase() === words.find(word => word.word_id === current.wordId)?.word?.toLocaleLowerCase();
               else known = typeof body.selectedWordId === 'string' && body.selectedWordId === current.wordId;
               if (typeof known !== 'boolean') throw new ApiError('答案格式无效');
-              answerTask(snapshot, words, {wordId: current.wordId, type: current.type, known}, clock());
+              answerTask(snapshot, words, {wordId: current.wordId, type: current.type, known}, now);
             } else if (body.action === 'plan') {
               if (!Number.isSafeInteger(body.dailyNum) || body.dailyNum < 1 || body.dailyNum > 200) throw new ApiError('每日新学量须为1–200的整数');
               updatePlan(snapshot, body.dailyNum);
             }
-            else if (body.action === 'review-answer') answerReviewCard(snapshot, words, {wordId: body.wordId, known: body.known}, clock());
+            else if (body.action === 'review-answer') answerReviewCard(snapshot, words, {wordId: body.wordId, known: body.known}, now);
             else if (!['state', 'review-cards'].includes(body.action)) throw new ApiError('未知学习操作');
             } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(error.message, /过期|已改变|请先完成|队列中/.test(error.message) ? 409 : 400); }
             ensureCurrent();
@@ -295,13 +333,28 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
             }
           }
           ensureCurrent();
-          const learning = getLearningState(record.snapshot, words, clock());
-          if (learning.current && ['SELECT_CHINESE', 'SELECT_WORD', 'VOICE'].includes(learning.current.type)) {
-            const index = words.findIndex(word => word.word_id === learning.current.wordId);
-            learning.choices = [learning.current.word, ...words.slice(Math.max(0, index - 3), index).concat(words.slice(index + 1, index + 4))].filter(Boolean).slice(0, 4).map(word => ({wordId: word.word_id, word: word.word, meaning: word.full_meaning}));
+          const learning = getLearningState(record.snapshot, words, now);
+          if (learning.current?.word && ['SELECT_CHINESE', 'SELECT_WORD', 'VOICE'].includes(learning.current.type)) {
+            const target = learning.current.word;
+            const label = word => String((learning.current.type === 'SELECT_CHINESE' ? word.full_meaning : word.word) ?? '').trim().toLowerCase();
+            const used = new Set(['', label(target)]);
+            const ids = new Set([target.word_id]);
+            const options = [target];
+            const candidates = words.slice();
+            while (options.length < 4 && candidates.length) {
+              const i = randomInt(candidates.length);
+              const word = candidates[i];
+              candidates[i] = candidates.at(-1);
+              candidates.pop();
+              const key = label(word);
+              if (ids.has(word.word_id) || used.has(key)) continue;
+              ids.add(word.word_id); used.add(key); options.push(word);
+            }
+            learning.choices = options.map(word => ({wordId: word.word_id, word: word.word, meaning: word.full_meaning}));
             for (let i = learning.choices.length - 1; i > 0; i--) { const j = randomInt(i + 1); [learning.choices[i], learning.choices[j]] = [learning.choices[j], learning.choices[i]]; }
           }
-          return {learning, ...(body.action === 'review-cards' ? {reviewCards: record.snapshot.BatchTable.length ? [] : dueReviewCards(record.snapshot, words, clock()), canReview: !record.snapshot.BatchTable.length} : {}), revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: cloudReadOnly ? null : await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, cloudReadOnly, backgroundSync: backgroundSync && !cloudReadOnly};
+          const canReview = !learning.current;
+          return {learning, ...(body.action === 'review-cards' ? {reviewCards: canReview ? dueReviewCards(record.snapshot, words, now) : [], canReview} : {}), revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: cloudReadOnly ? null : await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, cloudReadOnly, backgroundSync: backgroundSync && !cloudReadOnly};
         });
         ensureCurrent(); await rememberBook(s, bookId, body.book_name, ensureCurrent);
         return send(res, 200, {...result, bookId, bookName: s.user?.lastBookName || body.book_name || bookId});
