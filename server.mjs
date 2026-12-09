@@ -12,7 +12,14 @@ import {createProgressStore} from './progress.mjs';
 import {getLearningState, nextTask, answerTask, answerReviewCard, dueReviewCards, updatePlan} from './learning.mjs';
 
 const SESSION_TTL = 12 * 60 * 60 * 1000;
-const staticFiles = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/index.html', ['index.html', 'text/html; charset=utf-8']]]);
+const staticFiles = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/index.html', ['index.html', 'text/html; charset=utf-8']],
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
+  ['/apple-touch-icon.png', ['apple-touch-icon.png', 'image/png']],
+  ['/icon-192.png', ['icon-192.png', 'image/png']],
+  ['/icon-512.png', ['icon-512.png', 'image/png']],
+]);
 
 async function readJson(req) {
   if ((req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') throw new ApiError('请求必须使用 JSON', 415);

@@ -12,6 +12,27 @@ test("built React entry and hashed assets load; source paths stay private", asyn
   assert.match(res.headers.get("content-security-policy"), /script-src 'self';/);
   const html = await res.text();
   assert.ok(html.includes('id="root"'));
+  assert.ok(html.includes('rel="manifest" href="/manifest.webmanifest"'));
+  assert.ok(html.includes('name="apple-mobile-web-app-title" content="词根单词"'));
+  assert.ok(html.includes('rel="apple-touch-icon" href="/apple-touch-icon.png"'));
+  const manifestResponse = await fetch(origin + '/manifest.webmanifest');
+  assert.equal(manifestResponse.status, 200);
+  assert.match(manifestResponse.headers.get('content-type'), /application\/manifest[+]json/);
+  const manifest = await manifestResponse.json();
+  assert.equal(manifest.name, '词根单词');
+  assert.equal(manifest.short_name, '词根单词');
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.start_url, '/');
+  const icons = [...manifest.icons, { src: '/apple-touch-icon.png', sizes: '180x180' }];
+  assert.deepEqual(manifest.icons.map(icon => icon.sizes), ['192x192', '512x512']);
+  for (const icon of icons) {
+    const response = await fetch(origin + icon.src);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /image\/png/);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.equal(bytes.toString('ascii', 12, 16), 'IHDR');
+    assert.equal(`${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`, icon.sizes);
+  }
   const assets = [
     ...html.matchAll(new RegExp('(?:src|href)="(/assets/[^"]+)"', "g")),
   ].map((m) => m[1]);

@@ -160,9 +160,6 @@ function RootExplanation({ data, source, construction, preview }) {
           </div>
         );
       })}
-      {!local.length && !entries.length && !explanation && !structure ? (
-        <p className="muted">原服务暂无词根与词源资料。</p>
-      ) : null}
     </>
   );
 }
