@@ -10,6 +10,7 @@ import {
   field,
   text,
   useApp,
+  useAutomaticVoice,
 } from "./shared.jsx";
 
 const REFRESH_INTERVAL = 30000;
@@ -294,6 +295,7 @@ function Question({
     if (target) focused.current = true;
   }, [active, disabled]);
   const word = current.word;
+  useAutomaticVoice(active && ["RECOLLECT", "SELECT_CHINESE", "VOICE"].includes(current.type) ? text(word?.word) : "");
   if (!word || !text(word.word))
     return (
       <ErrorState

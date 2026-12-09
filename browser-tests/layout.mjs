@@ -18,6 +18,7 @@ const longRoot='词根-fac-、-fact-、-fect-、-fic- 做、制作、形成';
 try{
   await mkdir('artifacts',{recursive:true});
   const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];const answers=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>{window.played=[];window.Audio=class{play(){window.played.push(this.src);return Promise.resolve();}pause(){}};});
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;const body=route.request().postDataJSON()||{};let result={status:200,data:[]};
     if(path==='/api/learning'&&body.action==='answer')answers.push(body);
@@ -26,8 +27,9 @@ try{
     else if(path==='/api/learning')result={revision:1,learning:{dailyNum:20,total:100,learned:0,todayLearned:0,newRemaining:20,reviewDue:0,summaryCount:0,current:{wordId:'1',type:'RECOLLECT',stage:'STUDY',word},book:{name:'测试词书'}}};
     else if(path==='/api/call'){
       const {name,params}=body;let data=[];
-      if(name==='searchWord')data=[word];
-      if(name==='wordDetails')data={meanings:[{type:'n.',trs:['地铁；地下人行通道']}],plural_form:'subways'};
+      if(name==='searchWord')data=[{word:word.word,trs:word.trs}];
+      if(name==='wordDetails')data={uk:word.uk,us:word.us,meanings:[{type:'n.',trs:['地铁；地下人行通道']}],plural_form:'subways'};
+      if(name==='voice')data={url:`https://audio.example.test/${params.word}-${params.type}.mp3`};
       if(name==='wordRoots')data={explaination:'由 sub 和 way 组成。',structure:'sub 下 + way 路',list:[{derived_word_root:'词根 way 路',pie:'*wegh',meaning:'道路。'},{derived_word_root:longRoot,pie:'*upo',meaning:'下面，从下面向上'}]};
       if(name==='wordStructure')data={structure:'＝ sub下+way 路\nsubway',explanation:'地面之下的道路，引申为地铁。'};
       if(name==='sentences')data=Array.from({length:params.pageSize},(_,i)=>({sentence:'Example '+((params.page-1)*params.pageSize+i+1)+' about the subway.',translation:'地铁例句译文',location:'测试语境'}));
@@ -39,6 +41,8 @@ try{
   await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'networkidle'});
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('button',{name:'继续学习',exact:true}).press('Enter');
+  await page.waitForFunction(()=>window.played.some(src=>src?.endsWith('/subway-1.mp3')));
+  assert.equal(await page.evaluate(()=>window.played.filter(src=>src?.startsWith('https:')).length),1,'new card plays American audio once');
   const questionHeading=page.locator('#view-daily [data-question-heading]');
   await page.waitForFunction(()=>document.activeElement.matches('#view-daily [data-question-heading]'));
   await page.evaluate(()=>document.documentElement.style.setProperty('--safe-bottom','34px'));
@@ -47,6 +51,7 @@ try{
   await page.keyboard.press('Tab');
   assert.ok(await questionHeading.locator('.save-button').evaluate(el=>el===document.activeElement&&getComputedStyle(el).outlineStyle!=='none'),'keyboard focus remains visible on the first interactive control');
   await page.getByRole('button',{name:'显示释义',exact:true}).waitFor();const wrongAnswer=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/learning'&&response.request().postDataJSON()?.action==='answer');await page.getByRole('button',{name:'不熟，再巩固',exact:true}).click();await wrongAnswer;assert.equal(answers[0]?.known,false,'hidden recall card directly submits a wrong answer');assert.equal(await page.locator('.study-meanings').count(),0,'wrong answer does not act as reveal');
+  await page.waitForFunction(()=>window.played.filter(src=>src?.endsWith('/subway-1.mp3')).length===2);
   await page.getByRole('button',{name:'显示释义',exact:true}).click();
   const study=page.locator('#view-daily .word-content-study');await study.locator('.sentence').first().waitFor();await study.getByRole('button',{name:'submerge',exact:true}).waitFor();
   const bottomGap=await page.evaluate(()=>{
@@ -122,6 +127,7 @@ try{
   await page.setViewportSize({width:390,height:720});
   const headingSize=await study.locator('.word-content-header').evaluate(el=>({height:el.getBoundingClientRect().height,font:parseFloat(getComputedStyle(el.querySelector('.study-word')).fontSize)}));
   await page.locator('[data-view=search]').click();await page.locator('#search-input').fill('subway');await page.locator('#search-form button[type=submit]').click();await page.locator('#search-results .word-link').click();const dialog=page.locator('dialog');await dialog.locator('.sentence').first().waitFor();await dialog.locator('.related-words .word-card').first().waitFor();
+  assert.match(await dialog.locator('.pronunciation-pair').innerText(),/英.*ˈsʌbweɪ.*美.*ˈsʌbweɪ/s,'sparse search cards use the detail API phonetics');
   assert.ok(await dialog.evaluate((el,study)=>{const title=el.querySelector('.study-word'),header=el.querySelector('.word-content-header');return parseFloat(getComputedStyle(title).fontSize)<study.font&&header.getBoundingClientRect().height<study.height&&el.scrollWidth===el.clientWidth;},headingSize),'modal word and header are smaller than the study card');
   const wordClose=await dialog.getByRole('button',{name:'关闭弹窗'}).boundingBox();
   const wordSave=await dialog.locator('.word-content-header .save-button').boundingBox();
@@ -129,9 +135,11 @@ try{
   assert.notEqual(await dialog.getByRole('button',{name:'关闭弹窗'}).evaluate(el=>el===document.activeElement),true,'opening does not highlight the close button');
   const dialogBox=await dialog.boundingBox();
   await page.mouse.move(dialogBox.x+dialogBox.width/2,dialogBox.y+dialogBox.height/2);await page.mouse.wheel(0,400);
-  await page.waitForFunction(()=>document.querySelector('.dialog-word').scrollTop>0);
+  await page.waitForFunction(()=>document.querySelector('.dialog-word .dialog-body').scrollTop>0);
+  const scrolledClose=await dialog.getByRole('button',{name:'关闭弹窗'}).boundingBox();
+  assert.ok(Math.abs(scrolledClose.y-wordClose.y)<=1,'close stays in place while the dialog scrolls');
   assert.equal(await page.evaluate(()=>getComputedStyle(document.body).position),'fixed','modal content scrolls independently');
-  await page.keyboard.press('Escape');assert.equal(await page.locator('dialog').count(),0);
-  assert.equal(await page.evaluate(()=>getComputedStyle(document.body).position),'static','page unlocks after Escape');
+  await dialog.getByRole('button',{name:'关闭弹窗'}).click();assert.equal(await page.locator('dialog').count(),0);
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.body).position),'static','page unlocks after clicking the pinned close button');
   assert.deepEqual(errors,[]);console.log('PASS: six widths, grouped 2–3 words, inline root glosses, construction deduplication, balanced columns, full root dialog, iOS safe-area, themes, no script errors');
 }finally{await browser.close();await new Promise(r=>server.close(r));}

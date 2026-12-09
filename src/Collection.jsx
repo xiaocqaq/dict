@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { Empty, ErrorState, Loading, Pager, WordCard, useApp } from "./shared.jsx";
+import { Empty, ErrorState, Loading, Pager, WordCard, useApp, useAutomaticVoice } from "./shared.jsx";
 export function Saved() {
   const { saved, ready, go } = useApp();
   const [page, setPage] = useState(1);
@@ -71,6 +71,7 @@ export function Review({ active = false }) {
     return () => { current = false; };
   }, [active, activeBook?.id, api, ready, reload, user]);
   const item = state.reviewCards?.[index];
+  useAutomaticVoice(active && ready && user && activeBook && !state.loading && !state.error && state.canReview !== false ? item?.word : "");
   async function grade(known) {
     if (!item || busy) return;
     setBusy(true);

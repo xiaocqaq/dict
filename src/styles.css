@@ -504,15 +504,20 @@ main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 60px; }
 .study-root-group .word-card + .word-card { border-top: 1px solid var(--line); }
 
 .dialog-word { width: min(960px, calc(100% - 32px)); max-height: min(860px, calc(100dvh - 48px)); }
-.dialog-word .dialog-body { padding: 12px clamp(14px, 2.5vw, 24px) 16px; }
-.dialog-word .dialog-header-floating { top: 12px; right: clamp(14px, 2.5vw, 24px); padding: 0; }
+.dialog-word[open] { display: flex; flex-direction: column; overflow: hidden; }
+.dialog-word .dialog-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px clamp(14px, 2.5vw, 24px) 12px; }
+.dialog-word .dialog-header-floating { top: 8px; right: clamp(14px, 2.5vw, 24px); padding: 0; background: var(--card); }
 .dialog-word .word-content-study .study-word-card { padding: 0; border: 0; box-shadow: none; }
-.dialog-word .word-content-study .word-content-header { padding-bottom: 8px; margin-bottom: 12px; }
+.dialog-word .word-content-study .word-content-header { padding-bottom: 4px; margin-bottom: 8px; }
 .dialog-word .word-content-study .study-word-line { flex-wrap: nowrap; padding-inline-end: 48px; }
 .dialog-word .word-content-study .study-word { font-size: clamp(1.625rem, 3vw, 2rem); margin: 0; }
-.dialog-word .is-studying .study-detail-grid { gap: 12px 20px; }
+.dialog-word .is-studying .study-detail-grid { gap: 8px 16px; }
+.dialog-word .is-studying .study-root-group { padding-block: 4px; }
+.dialog-word .is-studying .word-forms { margin-top: 8px; }
+.dialog-word .is-studying .sentence-section { padding-top: 8px; }
+.dialog-word .sentence-list { gap: 12px; }
 .dialog-word .is-studying .study-full-section p, .dialog-word .is-studying .sentence p, .dialog-word .root-facts { font-size: .875rem; line-height: 1.55; }
 .dialog-word .is-studying .study-reference { padding-inline-start: 16px; }
 @media (max-width: 700px) {
-  .dialog-word .is-studying .study-reference { padding: 12px 0 0; }
+  .dialog-word .is-studying .study-reference { padding: 8px 0 0; }
 }

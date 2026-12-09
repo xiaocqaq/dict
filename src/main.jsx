@@ -10,6 +10,7 @@ import WordContent from "./WordContent.jsx";
 import RootContent from "./RootContent.jsx";
 import Icon from "./Icon.jsx";
 import { Saved, Review } from "./Collection.jsx";
+import { primeVoice } from "./voice.js";
 import "./styles.css";
 const views = {
   daily: "每日学习",
@@ -37,6 +38,14 @@ function currentView() {
   return Object.hasOwn(views, view) ? view : "daily";
 }
 function App() {
+  useEffect(() => {
+    document.addEventListener("click", primeVoice, true);
+    document.addEventListener("keydown", primeVoice, true);
+    return () => {
+      document.removeEventListener("click", primeVoice, true);
+      document.removeEventListener("keydown", primeVoice, true);
+    };
+  }, []);
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
   const [sessionError, setSessionError] = useState("");

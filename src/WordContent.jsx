@@ -317,7 +317,7 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode, reve
             <SaveButton item={entry} />
           </div>
           <div className="word-pronunciation study-heading-details">
-            <Pronunciation word={word} uk={source.uk} us={source.us} soundmark={source.soundmark} />
+            <Pronunciation word={word} uk={source.uk} us={source.us} soundmark={source.soundmark} fallback={data} />
             {sessionMeta}
           </div>
         </div>

@@ -1,21 +1,25 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import Icon from "./Icon.jsx";
 import { text } from "./api.js";
+import { playWordVoice } from "./voice.js";
 export { text, field, rows, hasMore } from "./api.js";
 export const AppContext = createContext(null);
 export function useApp() {
   return useContext(AppContext);
 }
-export function Pronunciation({ word, uk, us, soundmark }) {
+export function Pronunciation({ word, uk, us, soundmark, fallback }) {
   let british = text(uk);
   let american = text(us);
   const combined = text(soundmark);
-  if (!british && !american) {
+  if ((!british || !american) && combined) {
     const labeled = combined.match(/^英\s*([\s\S]+?)[\s·]*美\s*(.+)$/);
     const pair = combined.match(/(?:英\s*)?([^·]+?)\s*·\s*(?:美\s*)?(.+)/);
-    if (labeled) [british, american] = [labeled[1].trim(), labeled[2].trim()];
-    else if (pair) [british, american] = [pair[1].trim(), pair[2].trim()];
+    const split = labeled || pair;
+    british ||= split?.[1].trim();
+    american ||= split?.[2].trim();
   }
+  british ||= text(fallback?.uk);
+  american ||= text(fallback?.us);
   return (
     <p className="phonetics pronunciation-pair">
       {british ? <span className="pronunciation-item">英 {british}<VoiceButton word={word} type={2} className="inline-voice-button" /></span> : null}
@@ -124,18 +128,21 @@ export function WordCard({ item }) {
     </article>
   );
 }
+export function useAutomaticVoice(word) {
+  const { call } = useApp();
+  useEffect(() => {
+    if (!word) return;
+    const playback = new AbortController();
+    // Autoplay denial or a missing recording must not interrupt learning.
+    void playWordVoice(call, word, 1, playback.signal, true).catch(() => {});
+    return () => playback.abort();
+  }, [call, word]);
+}
 export function VoiceButton({ word, type = 1, children, className }) {
   const { call, notify } = useApp();
   const [busy, setBusy] = useState(false);
-  const audio = useRef(null);
-  const seq = useRef(0);
-  useEffect(
-    () => () => {
-      seq.current++;
-      audio.current?.pause();
-    },
-    [word],
-  );
+  const playback = useRef(null);
+  useEffect(() => () => playback.current?.abort(), [word, type]);
   return (
     <button
       type="button"
@@ -145,21 +152,16 @@ export function VoiceButton({ word, type = 1, children, className }) {
       aria-busy={busy}
       disabled={busy}
       onClick={async () => {
-        const id = ++seq.current;
+        playback.current?.abort();
+        const current = new AbortController();
+        playback.current = current;
         setBusy(true);
-        audio.current?.pause();
         try {
-          const data = await call("voice", { word, type });
-          if (id !== seq.current) return;
-          const url = new URL(data?.url);
-          if (!["http:", "https:"].includes(url.protocol))
-            throw new Error("发音地址无效");
-          audio.current = new Audio(url.href);
-          await audio.current.play();
+          await playWordVoice(call, word, type, current.signal);
         } catch (e) {
-          if (id === seq.current) notify(e.message);
+          if (!current.signal.aborted) notify(e.message);
         } finally {
-          if (id === seq.current) setBusy(false);
+          if (playback.current === current) setBusy(false);
         }
       }}
     >

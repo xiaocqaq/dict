@@ -8,6 +8,8 @@ test("built React entry and hashed assets load; source paths stay private", asyn
   const origin = `http://127.0.0.1:${server.address().port}`;
   const res = await fetch(origin);
   assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-security-policy"), /media-src 'self' https: data:;/);
+  assert.match(res.headers.get("content-security-policy"), /script-src 'self';/);
   const html = await res.text();
   assert.ok(html.includes('id="root"'));
   const assets = [
