@@ -76,22 +76,27 @@ export function useDictionaryData(name, params, enabled = true) {
   return { ...visible, retry: () => setAttempt((value) => value + 1) };
 }
 
-export function RelatedWords({ root = "", pie = "", bookId = "" }) {
-  const identity = JSON.stringify([root, pie, bookId]);
-  return <RootWordPage key={identity} root={root} pie={pie} bookId={bookId} />;
+export function RelatedWords({ root = "", pie = "", bookId = "", excludeWord = "" }) {
+  const identity = JSON.stringify([root, pie, bookId, excludeWord]);
+  return <RootWordPage key={identity} root={root} pie={pie} bookId={bookId} excludeWord={excludeWord} />;
 }
 
-function RootWordPage({ root, pie, bookId }) {
+function RootWordPage({ root, pie, bookId, excludeWord }) {
   const [page, setPage] = useState(1);
+  const size = excludeWord ? 4 : PAGE_SIZE;
   const result = useDictionaryData("treeWords", {
     target: bookId,
     pie_etymology: pie,
     derived_word_root: root,
-    size: PAGE_SIZE,
+    size,
     page,
-    offset: (page - 1) * PAGE_SIZE,
+    offset: (page - 1) * size,
   });
-  const items = rows(result.data);
+  const listed = rows(result.data);
+  const items = excludeWord
+    ? listed.filter((item) => item?.word && text(item.word).trim().toLowerCase() !== excludeWord.toLowerCase()).slice(0, 3)
+    : listed;
+  if (excludeWord && !result.loading && !result.error && !items.length) return null;
   return (
     <div className="related-words" aria-busy={result.loading}>
       {result.loading ? (
@@ -114,7 +119,7 @@ function RootWordPage({ root, pie, bookId }) {
           )}
         </>
       )}
-      <Pager
+      {!excludeWord && <Pager
         page={page}
         hasNext={
           !result.loading &&
@@ -122,7 +127,7 @@ function RootWordPage({ root, pie, bookId }) {
           hasMore(result.data, items, PAGE_SIZE)
         }
         onPage={setPage}
-      />
+      />}
     </div>
   );
 }

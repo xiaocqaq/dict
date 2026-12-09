@@ -82,9 +82,10 @@ function rootEntries(data) {
       : [];
 }
 
-function RootExplanation({ data, source }) {
+function RootExplanation({ data, source, construction, preview }) {
   const { openRoot } = useApp();
-  const entries = rootEntries(data);
+  const roots = rootEntries(data);
+  const entries = preview && !roots.length && source.etymology ? [{ pie: source.etymology }] : roots;
   const explanation = text(field(data, "explaination", "explanation"));
   const structure = text(data?.structure);
   const local = [
@@ -111,8 +112,10 @@ function RootExplanation({ data, source }) {
           ))}
         </dl>
       )}
-      {explanation ? <p>{explanation}</p> : null}
-      {structure && structure.trim() !== explanation.trim() ? <p>{structure}</p> : null}
+      {construction ?? <>
+        {explanation ? <p>{explanation}</p> : null}
+        {structure && structure.trim() !== explanation.trim() ? <p>{structure}</p> : null}
+      </>}
       {entries.map((entry, index) => {
         const name = text(field(entry, "derived_word_root", "derivedWordRoot"));
         const pie = text(field(entry, "pie_etymology", "pieEtymology", "pie"));
@@ -120,7 +123,8 @@ function RootExplanation({ data, source }) {
           field(entry, "meaning", "word_root_explain", "wordRootExplain"),
         );
         return (
-          <div className="reference-section" key={`${name}:${index}`}>
+          <div className={`reference-section${preview ? " study-root-group" : ""}`} key={`${name}:${index}`}>
+            <div className={preview ? "study-root-heading" : undefined}>
             {name ? (
               <button
                 type="button"
@@ -148,7 +152,11 @@ function RootExplanation({ data, source }) {
                 {pie}
               </button>
             ) : null}
-            {meaning ? <p>{meaning}</p> : null}
+            {meaning ? (preview ? <span>{meaning}</span> : <p>{meaning}</p>) : null}
+            </div>
+            {preview && (name || pie) && (
+              <RelatedWords root={name} pie={pie || text(source.etymology)} bookId={preview.bookId} excludeWord={preview.word} />
+            )}
           </div>
         );
       })}
@@ -159,7 +167,7 @@ function RootExplanation({ data, source }) {
   );
 }
 
-function StructureContent({ data, source, roots }) {
+function StructureContent({ data, source, roots, combined = false }) {
   const entries = Array.isArray(data)
     ? data
     : rows(data).length
@@ -178,19 +186,21 @@ function StructureContent({ data, source, roots }) {
     .map((key) => text(source[key]))
     .filter(Boolean);
   const lines = (values) => values.flatMap((value) => value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+  const rootExplanation = [text(field(roots, "explaination", "explanation")), text(roots?.structure)];
+  const structureKey = (line) => line.replace(/^\s*[=＝]\s*/, "").replace(/\s+/g, "").toLowerCase();
   const seen = new Set(lines([
-    text(field(roots, "explaination", "explanation")), text(roots?.structure),
+    text(source.word),
+    ...(combined ? [] : rootExplanation),
     ...rootEntries(roots).map((entry) => text(field(entry, "meaning", "word_root_explain", "wordRootExplain"))),
-  ]).map((line) => line.replace(/\s+/g, " ")));
-  const content = lines(paragraphs.length ? paragraphs : fallback).filter((line) => {
-    const key = line.replace(/\s+/g, " ");
-    if (seen.has(key)) return false;
+  ]).map(structureKey));
+  const content = lines([...(combined ? rootExplanation : []), ...(paragraphs.length ? paragraphs : fallback)]).filter((line) => {
+    const key = structureKey(line);
+    if (!key || seen.has(key)) return false;
     seen.add(key);
     return true;
   });
-  return content.length ? (
-    content.map((paragraph, index) => <p key={index}>{paragraph}</p>)
-  ) : null;
+  const copy = content.map((paragraph, index) => <p key={index}>{paragraph}</p>);
+  return combined && content.length ? <div className="study-construction-note">{copy}</div> : copy;
 }
 
 function RelatedContent({ data, source, bookId }) {
@@ -325,16 +335,16 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode, reve
             <section className="study-full-section study-etymology" aria-busy={roots.loading}>
               <h3 className="sr-only">词根与词源</h3>
               <RequestStatus result={roots} />
-              <RootExplanation data={roots.data} source={entry} />
-            </section>
-            <section className="study-full-section study-construction" aria-busy={structure.loading}>
-              <h3 className="sr-only">构词解析</h3>
-              <RequestStatus result={structure} />
-              <StructureContent data={structure.data} source={entry} roots={roots.data} />
-            </section>
-            <section className="study-full-section related-section" aria-busy={roots.loading}>
-              <h3>同源词与派生词</h3>
-              <RelatedContent data={roots.data} source={entry} bookId={bookId} />
+              <RootExplanation
+                data={roots.data} source={entry} preview={{ bookId, word }}
+                construction={(
+                  <section className="study-construction" aria-busy={structure.loading}>
+                    <h3 className="sr-only">构词解析</h3>
+                    <RequestStatus result={structure} />
+                    <StructureContent data={structure.data} source={entry} roots={roots.data} combined />
+                  </section>
+                )}
+              />
             </section>
           </aside>
           <SentenceContent word={word} bookId={bookId} source={entry} />
