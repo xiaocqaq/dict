@@ -101,8 +101,8 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
       clean(clock());
       limit(`api:${ip}`, 240, 60000);
       const adminPath = url.pathname === '/api/admin/users' || url.pathname.startsWith('/api/admin/users/') || url.pathname === '/api/admin/settings';
-      if (!['/api/session', '/api/register', '/api/login', '/api/logout', '/api/local-books', '/api/call', '/api/book-words', '/api/learning', '/api/admin/users', '/api/admin/settings'].includes(url.pathname) && !/^\/api\/admin\/users\/[^/]+$/.test(url.pathname)) throw new ApiError('接口不存在', 404);
-      const expectedMethod = url.pathname === '/api/session' || url.pathname === '/api/local-books' || (url.pathname === '/api/admin/users' && req.method === 'GET') || (url.pathname === '/api/admin/settings' && req.method === 'GET') ? 'GET' : url.pathname.startsWith('/api/admin/users/') ? 'PATCH' : url.pathname === '/api/admin/settings' ? 'PUT' : 'POST';
+      if (!['/api/session', '/api/register', '/api/login', '/api/logout', '/api/account', '/api/local-books', '/api/call', '/api/book-words', '/api/learning', '/api/admin/users', '/api/admin/settings'].includes(url.pathname) && !/^\/api\/admin\/users\/[^/]+$/.test(url.pathname)) throw new ApiError('接口不存在', 404);
+      const expectedMethod = url.pathname === '/api/session' || url.pathname === '/api/local-books' || (url.pathname === '/api/admin/users' && req.method === 'GET') || (url.pathname === '/api/admin/settings' && req.method === 'GET') ? 'GET' : url.pathname === '/api/account' || url.pathname.startsWith('/api/admin/users/') ? 'PATCH' : url.pathname === '/api/admin/settings' ? 'PUT' : 'POST';
       if (req.method !== expectedMethod) throw new ApiError('不支持的请求方法', 405);
       const s = session(req, res);
       const requestSessionId = s.id;
@@ -112,9 +112,9 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
       expireCurrent = () => { ensureCurrent(); s.user = null; rotate(s, res); };
       if (s.user?.local && typeof progressStore.getAccount === 'function') {
         const current = await progressStore.getAccount(s.user.id); ensureCurrent();
-        if (!current || current.disabled) {
+        if (!current || current.disabled || current.auth_version !== s.user.authVersion) {
           if (url.pathname === '/api/login') s.user = null;
-          else throw new ApiError('账号已停用或不存在', 401);
+          else throw new ApiError(!current || current.disabled ? '账号已停用或不存在' : '登录已过期，请重新登录', 401);
         } else s.user = {...s.user, username: current.username, phone: current.phone, role: current.role || 'user', nickname: current.username || current.phone};
       }
       if (url.pathname === '/api/session' && req.method === 'GET') {
@@ -143,6 +143,18 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         if (!s.user?.local) throw new ApiError('请先登录本机账号', 401);
         const books = await progressStore.listCachedBooks(); ensureCurrent();
         return send(res, 200, {books});
+      }
+      if (url.pathname === '/api/account') {
+        if (!s.user?.local) throw new ApiError('请先登录本机账号', 401);
+        if (typeof progressStore.updateAccount !== 'function') throw new ApiError('本机账号服务不可用', 503);
+        limit(`account-update:${ip}`, 10, 60000); limit(`account-update-user:${s.user.id}`, 5, 60000);
+        const body = await readJson(req); ensureCurrent();
+        if (Object.keys(body).some(key => !['currentPassword', 'username', 'newPassword'].includes(key))) throw new ApiError('只能修改用户名或密码');
+        if (!Object.hasOwn(body, 'currentPassword')) throw new ApiError('请填写当前密码');
+        const account = await progressStore.updateAccount(s.user.id, s.user.authVersion, body); ensureCurrent();
+        s.user = {...s.user, ...account};
+        if (body.newPassword !== undefined) rotate(s, res);
+        return send(res, 200, {user: publicUser(s.user)});
       }
       if (!['POST', 'PATCH', 'PUT'].includes(req.method)) throw new ApiError('不支持的请求方法', 405);
       const body = await readJson(req);

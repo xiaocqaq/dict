@@ -5,6 +5,8 @@ export default function Account({ onClose, onUser }) {
   const [registering, setRegistering] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [editError, setEditError] = useState("");
+  const [edited, setEdited] = useState("");
   const [users, setUsers] = useState([]);
   const [registrationOpen, setRegistrationOpen] = useState(null);
   const [adminBusy, setAdminBusy] = useState(false);
@@ -69,6 +71,53 @@ export default function Account({ onClose, onUser }) {
       if (mounted.current) setBusy(false);
     }
   }
+  async function saveAccount(event) {
+    event.preventDefault();
+    if (lock.current) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const username = String(fields.get("username")).trim();
+    const currentPassword = String(fields.get("currentPassword"));
+    const newPassword = String(fields.get("newPassword"));
+    const confirmPassword = String(fields.get("confirmPassword"));
+    setEditError("");
+    setEdited("");
+    if (newPassword !== confirmPassword) {
+      setEditError("两次输入的新密码不一致。");
+      form.elements.namedItem("confirmPassword").focus();
+      return;
+    }
+    const rename = username && username !== user.username;
+    if (!rename && !newPassword) {
+      setEditError("请填写要修改的用户名或新密码。");
+      form.elements.namedItem("username").focus();
+      return;
+    }
+    lock.current = true;
+    setBusy(true);
+    try {
+      const result = await api("/api/account", {
+        currentPassword,
+        ...(rename ? { username } : {}),
+        ...(newPassword ? { newPassword } : {}),
+      }, undefined, "PATCH");
+      if (result.user?.id !== user.id) throw new Error("账号更新响应无效，请刷新后确认。");
+      if (!mounted.current) return;
+      form.elements.namedItem("username").value = result.user.username || "";
+      setUsers((current) => current.map((item) => item.id === user.id ? { ...item, username: result.user.username } : item));
+      onUser(result.user);
+      setEdited(newPassword ? "密码已更新，其他设备需要重新登录。" : "用户名已更新。");
+    } catch (e) {
+      if (mounted.current) {
+        setEditError(e.message);
+        form.elements.namedItem(e.status === 409 && rename ? "username" : "currentPassword").focus();
+      }
+    } finally {
+      form.querySelectorAll("input[type=password]").forEach((input) => { input.value = ""; });
+      lock.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
   async function logout() {
     if (lock.current) return;
     lock.current = true;
@@ -116,11 +165,31 @@ export default function Account({ onClose, onUser }) {
     >
       {user ? (
         <div className="account-details">
-          <p>{user.username ? `用户名 · ${user.username}` : "账号已登录"}</p>
+          <dl className="account-identifiers">
+            <div><dt>用户名</dt><dd>{user.username || "未设置"}</dd></div>
+            <div><dt>手机号</dt><dd>{user.phoneMasked || "未绑定"}</dd></div>
+          </dl>
           <p className="muted">
             学习进度保存在账号中，生词收藏保存在此浏览器。
           </p>
-          <button type="button" onClick={logout} disabled={busy}>
+          {user.local && <details className="account-edit">
+            <summary>修改用户名或密码</summary>
+            <form onSubmit={saveAccount} aria-label="修改账号">
+              <label htmlFor="account-username">用户名</label>
+              <input id="account-username" name="username" defaultValue={user.username || ""} autoComplete="username" autoCapitalize="none" spellCheck={false} pattern="[A-Za-z0-9_]{3,32}" maxLength={32} />
+              <small className="muted">用户名由 3–32 位字母、数字或下划线组成。修改不影响手机号或学习进度。</small>
+              <label htmlFor="account-current-password">当前密码</label>
+              <input id="account-current-password" name="currentPassword" type="password" autoComplete="current-password" maxLength={128} required />
+              <label htmlFor="account-new-password">新密码（仅改用户名时留空）</label>
+              <input id="account-new-password" name="newPassword" type="password" autoComplete="new-password" minLength={8} maxLength={128} />
+              <label htmlFor="account-confirm-password">确认新密码</label>
+              <input id="account-confirm-password" name="confirmPassword" type="password" autoComplete="new-password" minLength={8} maxLength={128} />
+              {editError && <p className="inline-error" role="alert">{editError}</p>}
+              <button className="primary" type="submit" disabled={busy || adminBusy}>{busy ? "正在提交…" : "保存账号修改"}</button>
+              {edited && <p role="status">{edited}</p>}
+            </form>
+          </details>}
+          <button type="button" onClick={logout} disabled={busy || adminBusy}>
             {busy ? "正在退出…" : "退出登录"}
           </button>
           {user.role === "admin" && <section className="admin-panel" aria-label="管理员用户管理">
@@ -143,7 +212,7 @@ export default function Account({ onClose, onUser }) {
             ))}
           </div>
           <form id="login-form" onSubmit={submit}>
-            <label htmlFor="login-username">用户名</label>
+            <label htmlFor="login-username">{registering ? "用户名" : "用户名或原手机号"}</label>
             <input
               id="login-username"
               name="username"

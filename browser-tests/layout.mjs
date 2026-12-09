@@ -48,7 +48,7 @@ try{
     assert.equal(await scope.locator('.study-detail-grid > .sentence-section').count(),1,'sentences is an independent module');
     assert.equal(boxes.separator,'1px','visible module separator');
     if(width<=700){assert.ok(boxes.roots.top>=boxes.meaning.bottom);assert.ok(boxes.sentence.top>=boxes.roots.bottom,'mobile examples follow roots and construction');}
-    else{assert.ok(Math.abs(boxes.meaning.top-boxes.roots.top)<2);assert.ok(boxes.sentence.top>boxes.meaning.bottom);assert.ok(Math.abs(boxes.sentence.x-boxes.meaning.x)<2);assert.ok(boxes.sentence.width<boxes.related.width);assert.ok(boxes.related.x>boxes.meaning.x,'related words share the right analysis region');}
+    else{assert.ok(Math.abs(boxes.meaning.top-boxes.roots.top)<2);assert.ok(boxes.sentence.top>boxes.meaning.bottom);assert.ok(Math.abs(boxes.sentence.x-boxes.meaning.x)<2);assert.ok(Math.abs(boxes.sentence.width-boxes.meaning.width)<2,'sentences stay within the meaning column');assert.ok(boxes.related.x>boxes.meaning.x,'related words share the right analysis region');}
     assert.ok(boxes.related.top>=boxes.roots.top&&boxes.related.bottom<=boxes.roots.bottom,'related words stay inside root analysis');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'no horizontal overflow at '+width);
     assert.equal(await page.locator('.topbar').evaluate(e=>e.getBoundingClientRect().height),width<=700?47:44,'compact topbar');

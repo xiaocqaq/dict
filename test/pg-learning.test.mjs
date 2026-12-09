@@ -20,11 +20,11 @@ const PARTS = [
 
 function browser(origin) {
   const agent = new Agent({keepAlive: true, maxSockets: 2}); let cookie = ''; let closed = false;
-  async function request(path, body) {
+  async function request(path, body, method = 'POST') {
     if (closed) throw new Error('Browser connection is closed');
     return new Promise((resolve, reject) => {
       const payload = JSON.stringify(body);
-      const req = httpRequest(origin + path, {method: 'POST', agent, headers: {origin, cookie, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload)}}, res => {
+      const req = httpRequest(origin + path, {method, agent, headers: {origin, cookie, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload)}}, res => {
         const next = res.headers['set-cookie']?.[0]; if (next) cookie = next.split(';')[0];
         const chunks = []; res.on('data', chunk => chunks.push(chunk)); res.on('error', reject);
         res.on('end', () => {
@@ -39,6 +39,8 @@ function browser(origin) {
   return {
     register: id => request('/api/register', {phone: `1380000000${id === 'A' ? 0 : 1}`, password: `test-password-${id}`}),
     login: id => request('/api/login', {phone: `1380000000${id === 'A' ? 0 : 1}`, password: `test-password-${id}`}),
+    signIn: (username, password) => request('/api/login', {username, password}),
+    updateAccount: body => request('/api/account', body, 'PATCH'),
     action: (bookId, action, params = {}) => request('/api/learning', {book_id: bookId, action, ...params}),
     close() { closed = true; agent.destroy(); },
   };
@@ -193,6 +195,26 @@ test('local HTTP accounts share PostgreSQL learning across servers without cloud
     assert.deepEqual(await h.stores[0].load(id, 'shared'), before);
     assert.equal((await right.login('A')).status, 200);
     assert.equal((await right.action('shared', 'state')).learning.todayLearned, 1);
+  });
+  await t.test('renaming and changing password retain legacy phone, account ID and learned words', async () => {
+    const old = h.openBrowser(1);
+    assert.equal((await old.login('A')).status, 200);
+    const renamed = await right.updateAccount({currentPassword: 'test-password-A', username: 'Renamed_Learner'});
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.user.id, id);
+    assert.equal(renamed.user.username, 'Renamed_Learner');
+    assert.equal(renamed.user.phoneMasked, '138****0000');
+    assert.equal((await old.action('shared', 'state')).learning.todayLearned, 1);
+    const updated = await right.updateAccount({currentPassword: 'test-password-A', newPassword: 'new-strong-password'});
+    assert.equal(updated.status, 200);
+    assert.equal((await old.action('shared', 'state')).status, 401);
+    assert.equal((await old.signIn('renamed_learner', 'test-password-A')).status, 401);
+    assert.equal((await old.signIn('renamed_learner', 'new-strong-password')).user.id, id);
+    const phoneLogin = h.openBrowser(0);
+    assert.equal((await phoneLogin.signIn('13800000000', 'new-strong-password')).user.id, id);
+    assert.equal((await right.action('shared', 'state')).learning.todayLearned, 1);
+    assert.equal((await old.action('shared', 'state')).learning.todayLearned, 1);
+    phoneLogin.close(); old.close();
   });
   right.close(); h.advance(600001);
   for (const server of h.servers) await server.syncWorker.tick();
