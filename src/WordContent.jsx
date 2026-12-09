@@ -149,10 +149,10 @@ function RootExplanation({ data, source, construction, preview }) {
                 className="root-chip"
                 onClick={() => openRoot({ pie }, "pie")}
               >
-                {pie}
+                <span>{pie}{meaning ? ` ${meaning}` : ""}</span>
               </button>
             ) : null}
-            {meaning ? (preview ? <span>{meaning}</span> : <p>{meaning}</p>) : null}
+            {meaning && !pie ? (preview ? <span>{meaning}</span> : <p>{meaning}</p>) : null}
             </div>
             {preview && (name || pie) && (
               <RelatedWords root={name} pie={pie || text(source.etymology)} bookId={preview.bookId} excludeWord={preview.word} />

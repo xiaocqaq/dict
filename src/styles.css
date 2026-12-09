@@ -434,28 +434,29 @@ main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 60px; }
 .theme-option .nav-icon { width: 14px; height: 14px; }
 .is-studying .daily-card.has-reference { padding: 0; border: 0; background: transparent; box-shadow: none; }
 .word-content-study { display: grid; gap: 16px; }
-.word-content-study .study-word-card { padding: 26px 30px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); box-shadow: var(--shadow); }
-.word-content-study .word-content-header { padding-bottom: 20px; margin-bottom: 22px; }
+.word-content-study .study-word-card { padding: 20px 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); box-shadow: var(--shadow); }
+.word-content-study .word-content-header { padding-bottom: 12px; margin-bottom: 12px; }
 .is-studying .word-content-study .study-word { font-family: inherit; font-size: clamp(2.125rem,4vw,3.625rem); font-weight: 650; line-height: 1.1; }
 .is-studying .word-content-study .study-detail-grid { grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-areas: "meanings roots" "sentences roots"; grid-template-rows: auto 1fr; gap: 20px 28px; }
 .word-content-study .study-detail-grid > .study-meanings { grid-area: meanings; }
 .word-content-study .study-detail-grid > .study-roots { grid-area: roots; }
-.is-studying .word-content-study .study-detail-grid > .sentence-section { grid-area: sentences; padding-top: 16px; border-top: 1px solid var(--line); }
+.is-studying .word-content-study .study-detail-grid > .sentence-section { grid-area: sentences; padding-top: 10px; border-top: 1px solid var(--line); }
 .is-studying .word-content-study .study-meanings { padding: 0; border: 0; }
-.is-studying .word-content-study .study-reference { padding: 0 0 0 24px; background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; }
+.is-studying .word-content-study .study-reference { padding: 0 0 0 18px; background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; }
 .is-studying .word-content-study .study-reference .study-full-section p, .word-content-study .root-facts, .word-content-study .root-chip, .word-content-study .meaning-type { font-size: 1rem; }
 .is-studying .word-content-study .root-chip { min-height: 32px; padding: 5px 11px; border-radius: 999px; font-size: .75rem; line-height: 1.4; }
 .word-content-study .root-facts > div { grid-template-columns: 4.5em minmax(0,1fr); gap: 12px; }
+.is-studying .word-content-study .root-facts { margin-bottom: 8px; }
 .word-content-study .study-etymology { padding: 0; border: 0; }
-.study-construction-note { padding: 8px 12px; border-radius: 10px; background: var(--tint); }
+.study-construction-note { padding: 6px 10px; border-radius: 10px; background: var(--tint); }
 .is-studying .study-root-group { padding: 8px 0; }
 .study-root-heading { line-height: 1.65; overflow-wrap: anywhere; }
 .study-root-heading .root-chip { margin: 0 6px 4px 0; }
-.is-studying .word-content-study .word-forms { margin-top: 15px; font-size: .8125rem; color: var(--muted); }
+.is-studying .word-content-study .word-forms { margin-top: 8px; font-size: .8125rem; color: var(--muted); }
 .word-content-study .word-forms dd { font: inherit; }
 .word-content-study .section-number { display: none; }
 .word-content-study .sentence-section h3 { font-size: .75rem; color: var(--muted); font-weight: 500; margin-bottom: 10px; }
-.word-content-study .sentence-list { display: grid; grid-template-columns: 1fr; gap: 18px; }
+.word-content-study .sentence-list { display: grid; grid-template-columns: 1fr; gap: 12px; }
 .is-studying .word-content-study .sentence { margin: 0; }
 .is-studying .word-content-study .sentence p { font-size: 1rem; line-height: 1.6; }
 .is-studying .word-content-study .sentence p.muted { font-size: 1rem; }
@@ -473,14 +474,14 @@ main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 60px; }
   .word-content-study .sentence-list { grid-template-columns: 1fr; }
 }
 @media (max-width: 700px) {
-  .is-studying .word-content-study .study-detail-grid { grid-template-columns: 1fr; grid-template-areas: "meanings" "roots" "sentences"; grid-template-rows: auto; }
-  .is-studying .word-content-study .study-reference { padding: 20px 0 0; border-left: 0; border-top: 1px solid var(--line); }
+  .is-studying .word-content-study .study-detail-grid { grid-template-columns: 1fr; grid-template-areas: "meanings" "roots" "sentences"; grid-template-rows: auto; gap: 10px; }
+  .is-studying .word-content-study .study-reference { padding: 10px 0 0; border-left: 0; border-top: 1px solid var(--line); }
   .topbar { gap: 8px; padding: 4px 12px; }
   .topbar-actions { gap: 4px; margin-left: auto; }
   .theme-option { width: 32px; min-height: 32px; }
   .account-button { padding: 4px; }
   .account-button #account-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .word-content-study .study-word-card, .word-content-study > .sentence-section { padding: 22px 18px; }
+  .word-content-study .study-word-card, .word-content-study > .sentence-section { padding: 14px; }
   .word-content-study .study-word-line { column-gap: 4px; }
   .is-studying .word-content-study .study-word { font-size: 2.125rem; }
   .is-studying .daily-card > .answer-actions { bottom: calc(84px + var(--safe-bottom)); }

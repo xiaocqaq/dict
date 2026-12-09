@@ -70,7 +70,9 @@ try{
   assert.equal(await study.locator('.related-section, .study-root-group .pagination').count(),0);
   assert.deepEqual(await study.locator('.study-construction-note p').allTextContents(),['由 sub 和 way 组成。','sub 下 + way 路','地面之下的道路，引申为地铁。']);
   assert.notEqual(await study.locator('.study-construction-note').evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');
-  assert.ok(await groups.nth(0).locator('.study-root-heading').evaluate(el=>{const chip=el.querySelector('button').getBoundingClientRect();const meaning=el.querySelector('span').getBoundingClientRect();return meaning.left>chip.right&&meaning.top<chip.bottom;}),'root meaning shares the header row');
+   const wayPie=groups.nth(0).getByRole('button',{name:'*wegh 道路。',exact:true});
+   assert.equal(await wayPie.count(),1,'a PIE label and its gloss share one button');
+   assert.equal(await groups.nth(0).locator('.study-root-heading > span').count(),0,'the gloss is not repeated outside the chip');
   async function checkLayout(scope,width){
     await page.setViewportSize({width,height:1000});
     await page.evaluate(()=>document.documentElement.style.setProperty('--safe-bottom','34px'));
@@ -91,6 +93,14 @@ try{
     return boxes;
   }
   for(const width of [320,390,700,768,1024,1440])await checkLayout(study,width);
+  await page.setViewportSize({width:320,height:720});
+  const subPie=groups.nth(1).getByRole('button',{name:'*upo 下面，从下面向上',exact:true});
+  assert.ok(await subPie.evaluate(el=>{const b=el.getBoundingClientRect(),s=el.firstElementChild.getBoundingClientRect();return s.left>=b.left&&s.right<=b.right&&s.bottom<=b.bottom;}),'the complete gloss stays inside the chip on mobile');
+  assert.equal(await study.locator('.study-detail-grid').evaluate(el=>getComputedStyle(el).rowGap),'10px','mobile study sections are closer together');
+  assert.equal(await study.locator('.study-word-card').evaluate(el=>getComputedStyle(el).padding),'14px','mobile card has less internal padding');
+  await subPie.click();
+  await page.getByRole('dialog',{name:'*upo',exact:true}).waitFor();
+  await page.keyboard.press('Escape');
   const desktop=await checkLayout(study,1440);
   const ratio=(desktop.roots.bottom-desktop.roots.top)/(desktop.sentence.bottom-desktop.meaning.top);
   assert.ok(ratio>0.65&&ratio<1.5,`fixture columns balance (ratio ${ratio.toFixed(2)})`);
@@ -99,14 +109,15 @@ try{
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:320,height:720});
   const rootOpener=groups.nth(1).getByRole('button',{name:longRoot,exact:true});
-  await rootOpener.scrollIntoViewIfNeeded();
+  await rootOpener.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
   const scrollBefore=await page.evaluate(()=>scrollY);
   assert.ok(scrollBefore>0,'open the dialog from a scrolled page');
   await rootOpener.click();
   const rootDialog=page.getByRole('dialog',{name:longRoot});
   await rootDialog.getByRole('button',{name:'submerge',exact:true}).waitFor();
   const backgroundTop=()=>page.locator('.workspace').evaluate(e=>e.getBoundingClientRect().top);
-  assert.ok(Math.abs(await backgroundTop()+scrollBefore)<1,'opening a modal preserves background position');
+  const shiftedTop=await backgroundTop();
+  assert.ok(Math.abs(shiftedTop+scrollBefore)<1,`opening a modal preserves background position (${shiftedTop} vs ${-scrollBefore})`);
   await page.mouse.move(2,200);await page.mouse.wheel(0,600);
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.ok(Math.abs(await backgroundTop()+scrollBefore)<1,'wheel on the backdrop cannot move the page');
