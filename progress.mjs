@@ -161,6 +161,7 @@ export function createProgressStore({directory = './data/progress', storage, ups
     await writeRecord(userId, bookId, record, `backup-${source}-${clock()}-${randomBytes(8).toString('hex')}.json`);
   }
   async function sync(session, bookId, record, {force = false, resolve = '', assertCurrent = () => {}, persistInitial = true, retainConflicts = Boolean(storage), commit = next => save(session.user.id, bookId, next)} = {}) {
+    if (session?.user?.local) throw new ApiError('本机账号不使用原服务云进度');
     const userId = session?.user?.id;
     if (userId === undefined || userId === null) throw new ApiError('请先登录原账号', 401);
     identity(userId, bookId);
@@ -235,6 +236,7 @@ export function createProgressStore({directory = './data/progress', storage, ups
     statuses.set(`${hash(userId)}:${bookId}`, status);
   }
   async function synchronize(session, bookId, {resolve = '', revision, force = false, background = false, intervalMs = 300000, assertCurrent = () => {}} = {}) {
+    if (session?.user?.local) throw new ApiError('本机账号不使用原服务云进度');
     const userId = session?.user?.id; identity(userId, bookId);
     const key = `${hash(userId)}:${bookId}`; const previous = synchronizations.get(key) || Promise.resolve();
     let release; const current = new Promise(done => { release = done; }); synchronizations.set(key, current);
@@ -281,6 +283,6 @@ export function createProgressStore({directory = './data/progress', storage, ups
       }
     } finally { release(); if (synchronizations.get(key) === current) synchronizations.delete(key); }
   }
-  const store = {load, save, sync, synchronize, withLock, syncStatus, setSyncStatus, cloudReadOnly, listBooks: userId => storage ? storage.listBooks(userId) : Promise.resolve([]), backend: storage ? 'postgres' : 'file'};
+  const store = {load, save, sync, synchronize, withLock, syncStatus, setSyncStatus, cloudReadOnly, listBooks: userId => storage ? storage.listBooks(userId) : Promise.resolve([]), listCachedBooks: () => storage?.listCachedBooks?.() || Promise.resolve([]), getRecentBook: userId => storage?.getRecentBook?.(userId) || Promise.resolve({id: '', name: ''}), registerAccount: storage?.registerAccount, authenticateAccount: storage?.authenticateAccount, setRecentBook: storage?.setRecentBook, backend: storage ? 'postgres' : 'file'};
   return store;
 }

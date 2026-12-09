@@ -7,14 +7,16 @@ import {createProgressStore} from '../progress.mjs';
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const directory = await mkdtemp(join(tmpdir(), 'browser-background-'));
 const upstreamWrites = [];
+const accounts = new Map([['13800000000', {id: 'background-fixture', phone: '13800000000', nickname: '后台测试', password: 'fixture'}]]);
 const upstream = async (path, params) => {
-  if (path === '/app/login/login') return {status: 200, data: {id: 'background-fixture', nickname: '后台测试', token: 'fixture'}};
+  assert.notEqual(path, '/app/login/login', 'local accounts never authenticate upstream');
   if (path.endsWith('/userBooks')) return {status: 200, data: [{id: 'book', name: '后台测试词书', word_count: 2, pay_status: 0}]};
   if (path.endsWith('/getBookCloudData')) return {status: 200, data: null};
   if (path.endsWith('/addBookData')) upstreamWrites.push(params);
   return {status: 200, data: []};
 };
 const store = createProgressStore({directory, upstream});
+Object.assign(store, {authenticateAccount: async (phone, password) => {const account = accounts.get(phone); if (!account || account.password !== password) throw Object.assign(new Error('手机号或密码错误'), {status: 401}); return account;}, getRecentBook: async () => ({id: 'book', name: '后台测试词书'}), setRecentBook: async () => {}, listCachedBooks: async () => [{id: 'book', name: '后台测试词书', wordCount: 2, local: true}]});
 const server = createApp({upstream, progressStore: store, bookLoader: async () => [{word_id: 'native-id', word: 'preserve', full_meaning: '保留'}]});
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox', '--disable-dev-shm-usage']});
@@ -51,6 +53,7 @@ try {
   async function unchangedQuestion() {
     assert.equal(await page.locator('.daily-card[data-preserved-probe=yes]').count(), 1, 'state refresh preserves the revealed question card');
     assert.equal(await page.getByRole('button', {name: '显示释义', exact: true}).count(), 0);
+    assert.equal(await page.locator('.study-meanings').isVisible(), true, 'state refresh preserves revealed meaning');
     assert.equal(await page.getByRole('button', {name: '不熟，再巩固', exact: true}).isEnabled(), true, 'local study remains available');
     assert.equal(await page.locator('.sync-strip, #daily-sync, [data-daily-resolve]').count(), 0, 'no upload controls or cloud conflict warning');
   }
@@ -61,8 +64,8 @@ try {
   await page.locator('[data-view=books]').click(); await page.locator('[data-book-source=shelf]').click();
   await page.getByRole('button', {name: '开始学习', exact: true}).click();
   await page.locator('[data-daily-mode=new]:enabled').waitFor();
-  await page.locator('[data-daily-mode=new]').click(); await page.getByRole('button', {name: '不熟，再巩固', exact: true}).click();
-  await page.getByRole('button', {name: '不熟，再巩固', exact: true}).waitFor();
+  await page.locator('[data-daily-mode=new]').click();
+  await page.getByRole('button', {name: '显示释义', exact: true}).click(); await page.locator('.study-meanings').waitFor();
   await page.locator('.daily-card').evaluate(node => { node.dataset.preservedProbe = 'yes'; });
   await refresh(); await unchangedQuestion();
   for (const state of ['error', 'auth_required', 'permission_required', 'conflict']) {

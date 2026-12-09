@@ -7,15 +7,22 @@ import {join} from 'node:path';
 import pg from 'pg';
 import {createProgressStore} from '../progress.mjs';
 import {createPostgresStorage} from '../postgres.mjs';
-import {createApp} from '../server.mjs';
 import {createSyncWorker} from '../sync-worker.mjs';
 import {emptySnapshot, encodeSnapshot, decodeSnapshot} from '../snapshot.mjs';
-import {nextTask} from '../learning.mjs';
+import {nextTask, answerTask, updatePlan} from '../learning.mjs';
 
 const NOW = 1800000000000;
 const words = [{word_id: '1', word: 'one', full_meaning: '一'}];
 const digest = value => createHash('md5').update(String(value)).digest('hex');
 function deferred() { let resolve; const promise = new Promise(done => {resolve = done;}); return {promise, resolve}; }
+async function withinTransactionDeadline(operation) {
+  let timer;
+  try {
+    return await Promise.race([operation, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Learning transaction blocked by cloud synchronization')), 3000);
+    })]);
+  } finally { clearTimeout(timer); }
+}
 async function fixture(t, backend, direction = 'upload') {
   const directory = await mkdtemp(join(tmpdir(), 'sync-concurrency-'));
   t.after(() => rm(directory, {recursive: true, force: true}));
@@ -31,7 +38,6 @@ async function fixture(t, backend, direction = 'upload') {
   const remote = emptySnapshot('book'); remote.learned_words = ['cloud-only'];
   let cloud = direction === 'download' ? {path: `user_book_data/${digest('A')}/book_old`, lastSyncTime: NOW - 1000, version: 1} : null;
   const upstream = async (path, params) => {
-    if (path.endsWith('/login')) return {status: 200, data: {id: params.password, token: 'fixture-only'}};
     if (path.endsWith('/getBookCloudData')) return {status: 200, data: cloud};
     assert.ok(path.endsWith('/addBookData'));
     cloud = {path: params.path, lastSyncTime: NOW + 1000, version: 1};
@@ -46,51 +52,54 @@ async function fixture(t, backend, direction = 'upload') {
   const store = createProgressStore({directory, storage, upstream, fetcher, clock: () => ++now, cloudReadOnly: false});
   const snapshot = emptySnapshot('book', 1); nextTask(snapshot, words, 'new', NOW);
   await store.withLock('A', 'book', () => store.save('A', 'book', {snapshot, lastAck: 0, dirty: direction === 'upload', revision: 2}));
-  const server = createApp({upstream, progressStore: store, bookLoader: async () => words, clock: () => NOW});
-  await new Promise(done => server.listen(0, '127.0.0.1', done));
-  t.after(() => new Promise(done => server.close(done)));
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  async function login(id) {
-    const response = await fetch(`${origin}/api/login`, {method: 'POST', headers: {origin, 'content-type': 'application/json'}, body: JSON.stringify({mode: 'password', phone: '13800000000', password: id})});
-    assert.equal(response.status, 200); const cookie = response.headers.get('set-cookie').split(';')[0];
-    return async body => {
-      const result = await fetch(`${origin}/api/learning`, {method: 'POST', headers: {origin, cookie, 'content-type': 'application/json'}, body: JSON.stringify({book_id: 'book', ...body}), signal: AbortSignal.timeout(body.action === 'sync' ? 10000 : 3000)});
-      return {status: result.status, ...await result.json()};
-    };
+  // Legacy cloud sessions exercise storage only; HTTP login now creates local-only accounts.
+  const session = {user: {id: 'A', token: 'fixture-cloud-only'}, lastSeen: NOW};
+  async function answer() {
+    return store.withLock('A', 'book', async () => {
+      const record = await store.load('A', 'book');
+      assert.equal(record.revision, 2);
+      answerTask(record.snapshot, words, {wordId: '1', type: 'RECOLLECT', known: false}, NOW);
+      return store.save('A', 'book', {...record, dirty: true, revision: record.revision + 1});
+    });
   }
-  const a = await login('A'); const b = await login('B');
+  async function planOtherAccount() {
+    return store.withLock('B', 'book', async () => {
+      const record = await store.load('B', 'book');
+      updatePlan(record.snapshot, 2);
+      return store.save('B', 'book', {...record, dirty: true, revision: record.revision + 1});
+    });
+  }
   async function backups() {
     if (storage) return (await admin.query(`SELECT source, record FROM ${schema}.rootwords_backups WHERE record IS NOT NULL ORDER BY id`)).rows;
     const files = await readdir(join(directory, createHash('sha256').update('A').digest('hex'), createHash('sha256').update('book').digest('hex')));
     return Promise.all(files.filter(name => name.startsWith('backup-')).map(async name => ({source: name.split('-')[1], record: JSON.parse(await readFile(join(directory, createHash('sha256').update('A').digest('hex'), createHash('sha256').update('book').digest('hex'), name), 'utf8'))})));
   }
-  return {store, storage, a, b, entered: entered.promise, release: gate.resolve, uploaded: () => uploaded, backups, remote};
+  return {store, storage, session, answer, planOtherAccount, entered: entered.promise, release: gate.resolve, uploaded: () => uploaded, backups, remote};
 }
 
 for (const backend of ['file', 'postgres']) {
   const options = {skip: backend === 'postgres' && !process.env.TEST_DATABASE_URL, timeout: 15000};
   for (const source of ['manual', 'worker']) {
-    test(`${backend}: ${source} upload leaves answer and other-account transactions free`, options, async t => {
+    test(`${backend}: ${source} storage upload leaves answer and other-account transactions free`, options, async t => {
       const h = await fixture(t, backend);
       let syncing;
-      if (source === 'manual') syncing = h.a({action: 'sync'});
+      if (source === 'manual') syncing = h.store.synchronize(h.session, 'book');
       else {
-        const session = {user: {id: 'A', token: 'fixture-only'}, lastSeen: NOW};
-        const worker = createSyncWorker({store: {...h.store, listBooks: async () => ['book']}, getSessions: () => [session], clock: () => NOW});
+        const worker = createSyncWorker({store: {...h.store, listBooks: async () => ['book']}, getSessions: () => [h.session], clock: () => NOW});
         syncing = worker.tick();
       }
       let completed;
       try {
         await h.entered;
-        const answer = await h.a({action: 'answer', revision: 2, wordId: '1', type: 'RECOLLECT', known: false});
-        assert.equal(answer.status, 200); assert.equal(answer.revision, 3);
-        const other = await h.b({action: 'plan', revision: 0, dailyNum: 2});
-        assert.equal(other.status, 200);
+        const answer = await withinTransactionDeadline(h.answer());
+        assert.equal(answer.revision, 3);
+        const other = await withinTransactionDeadline(h.planOtherAccount());
+        assert.equal(other.revision, 1); assert.equal(other.snapshot.config.daily_num, 2);
         const saved = await h.store.load('A', 'book');
         assert.equal(saved.dirty, true); assert.deepEqual(saved.snapshot.learned_words, ['1']);
         assert.equal(saved.lastAck, 0);
       } finally { h.release(); completed = await syncing; }
-      if (source === 'manual') assert.equal(completed.status, 200);
+      if (source === 'manual') assert.equal(completed.revision, 4);
       assert.deepEqual(h.uploaded().learned_words, []);
       const saved = await h.store.load('A', 'book');
       assert.deepEqual(saved.snapshot.learned_words, ['1']); assert.equal(saved.snapshot.LearningDataTable[0].learnWrong, 1);
@@ -100,13 +109,14 @@ for (const backend of ['file', 'postgres']) {
     });
   }
   test(`${backend}: an answer during cloud download retains both snapshots and commits conflict status`, options, async t => {
-    const h = await fixture(t, backend, 'download'); const syncing = h.a({action: 'sync'}); let result;
+    const h = await fixture(t, backend, 'download');
+    const syncing = h.store.synchronize(h.session, 'book').then(() => null, error => error); let result;
     try {
       await h.entered;
-      const answer = await h.a({action: 'answer', revision: 2, wordId: '1', type: 'RECOLLECT', known: false});
-      assert.equal(answer.status, 200);
+      const answer = await withinTransactionDeadline(h.answer());
+      assert.equal(answer.revision, 3);
     } finally { h.release(); result = await syncing; }
-    assert.equal(result.status, 409); assert.equal(result.conflict, true);
+    assert.ok(result); assert.equal(result.status, 409); assert.equal(result.syncConflict, true);
     const saved = await h.store.load('A', 'book');
     assert.deepEqual(saved.snapshot.learned_words, ['1']); assert.equal(saved.revision, 3);
     assert.equal(saved.dirty, true); assert.equal(saved.lastAck, 0);

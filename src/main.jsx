@@ -84,7 +84,7 @@ function App() {
             setUser(null);
           }
           setAccount(true);
-          notify("请登录原账号后继续。");
+          notify("请登录账号后继续。");
         }
         throw error;
       }
@@ -182,11 +182,6 @@ function App() {
             </a>
           ))}
         </nav>
-        <div className="sidebar-note">
-          <Icon name="books" />
-          <p>理解词根，连接记忆。</p>
-          <small>每天一点，慢慢积累。</small>
-        </div>
       </aside>
       <div className="workspace">
         <header className="topbar">
@@ -240,9 +235,6 @@ function App() {
               openAccount={() => setAccount(true)}
             />
           )}
-          <footer>
-            <span>词根单词 · 理解，让记忆更长久。</span><span>ROOTS & WORDS</span>
-          </footer>
         </main>
       </div>
       {account && (
@@ -276,37 +268,47 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount, setD
       return [];
     }
   });
-  const [activeBook, setActiveBook] = useState(() => {
-    try {
-      const book = JSON.parse(localStorage.getItem(activeKey) || "null");
-      return book &&
-        typeof book.id === "string" &&
-        typeof book.name === "string"
-        ? book
-        : null;
-    } catch {
-      return null;
-    }
-  });
+  const [activeBook, setActiveBook] = useState(null);
   const [bookContext, setBookContext] = useState(null);
   const [detail, setDetail] = useState(null);
   useEffect(() => {
-    const update = (event) => {
-      if (event.key !== savedKey) return;
+    let current = true;
+    const id = text(user?.lastBookId);
+    if (!id) {
+      setActiveBook(null);
+      setBookContext(null);
+      try { localStorage.removeItem(activeKey); } catch {}
+      return () => { current = false; };
+    }
+    const fallback = { id, name: text(user.lastBookName) || id };
+    setActiveBook(fallback);
+    api("/api/local-books")
+      .then((result) => {
+        if (!current) return;
+        const books = Array.isArray(result.books) ? result.books : [];
+        const match = books.find((book) => text(book.id) === id);
+        const book = { ...fallback, name: text(user.lastBookName) || text(match?.name) || id };
+        setActiveBook(book);
+        setBookContext(book);
+        try { localStorage.setItem(activeKey, JSON.stringify(book)); } catch {}
+      })
+      .catch(() => { if (current) setBookContext(fallback); });
+    return () => { current = false; };
+  }, [activeKey, api, user?.id, user?.lastBookId, user?.lastBookName]);
+  useEffect(() => {
+    const read = () => {
       try {
-        const value = JSON.parse(event.newValue || "[]");
-        if (Array.isArray(value))
-          setSaved(
-            value
-              .filter(
-                (v) =>
-                  v && typeof v.word === "string" && typeof v.trs === "string",
-              )
-              .slice(0, 5000),
-          );
+        const value = JSON.parse(localStorage.getItem(savedKey) || "[]");
+        setSaved(Array.isArray(value) ? value.filter((v) => v && typeof v.word === "string" && typeof v.trs === "string").slice(0, 5000) : []);
       } catch {
+        setSaved([]);
         notify("无法读取本机收藏，请检查浏览器存储。");
       }
+    };
+    read();
+    const update = (event) => {
+      if (event.key !== savedKey) return;
+      read();
     };
     window.addEventListener("storage", update);
     return () => window.removeEventListener("storage", update);

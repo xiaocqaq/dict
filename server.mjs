@@ -67,6 +67,13 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
     sessions.set(s.id, s); cookie(res, s.id);
   }
   function send(res, code, value) { res.writeHead(code, {'Content-Type': 'application/json; charset=utf-8'}); res.end(JSON.stringify(value)); }
+  async function rememberBook(s, bookId, bookName, ensureCurrent) {
+    if (!s.user?.local) return;
+    const name = bookName === undefined ? (s.user.lastBookId === bookId && s.user.lastBookName || bookId) : bookName;
+    if (typeof name !== 'string' || !name.trim() || name.length > 120) throw new ApiError('词书名称无效');
+    ensureCurrent(); await progressStore.setRecentBook(s.user.id, bookId, name.trim()); ensureCurrent();
+    s.user.lastBookId = bookId; s.user.lastBookName = name.trim();
+  }
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -93,79 +100,90 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
       const ip = clientIp(req);
       clean(clock());
       limit(`api:${ip}`, 240, 60000);
-      if (!['/api/session', '/api/login', '/api/sms', '/api/logout', '/api/call', '/api/book-words', '/api/learning'].includes(url.pathname)) throw new ApiError('接口不存在', 404);
-      if (req.method !== (url.pathname === '/api/session' ? 'GET' : 'POST')) throw new ApiError('不支持的请求方法', 405);
+      if (!['/api/session', '/api/register', '/api/login', '/api/logout', '/api/local-books', '/api/call', '/api/book-words', '/api/learning'].includes(url.pathname)) throw new ApiError('接口不存在', 404);
+      if (req.method !== (['/api/session', '/api/local-books'].includes(url.pathname) ? 'GET' : 'POST')) throw new ApiError('不支持的请求方法', 405);
       const s = session(req, res);
       const requestSessionId = s.id;
       function ensureCurrent() {
         if (sessions.get(requestSessionId) !== s) throw new ApiError('账号状态已改变，请重新操作', 409);
       }
       expireCurrent = () => { ensureCurrent(); s.user = null; rotate(s, res); };
-      if (url.pathname === '/api/session' && req.method === 'GET') return send(res, 200, {user: publicUser(s.user)});
+      if (url.pathname === '/api/session' && req.method === 'GET') {
+        if (s.user?.local) {
+          const recent = await progressStore.getRecentBook(s.user.id); ensureCurrent();
+          s.user.lastBookId = recent?.id || ''; s.user.lastBookName = recent?.name || '';
+        }
+        const user = s.user?.local ? {...publicUser(s.user), id: s.user.id, userPhone: s.user.phone, nickname: s.user.nickname || s.user.phone, local: true, lastBookId: s.user.lastBookId || '', lastBookName: s.user.lastBookName || ''} : publicUser(s.user);
+        return send(res, 200, {user});
+      }
+      if (url.pathname === '/api/local-books' && req.method === 'GET') {
+        if (!s.user?.local) throw new ApiError('请先登录本机账号', 401);
+        const books = await progressStore.listCachedBooks(); ensureCurrent();
+        return send(res, 200, {books});
+      }
       if (req.method !== 'POST') throw new ApiError('不支持的请求方法', 405);
       const body = await readJson(req);
       ensureCurrent();
-      if (url.pathname === '/api/login') {
-        if (!['password', 'code'].includes(body.mode)) throw new ApiError('请选择登录方式');
+      if (body.book_name !== undefined && (typeof body.book_name !== 'string' || !body.book_name.trim() || body.book_name.length > 120)) throw new ApiError('词书名称无效');
+      if (['/api/register', '/api/login'].includes(url.pathname)) {
+        if (body.mode !== undefined && body.mode !== 'password') throw new ApiError('仅支持本机账号密码登录');
         if (typeof body.phone !== 'string' || !/^1[0-9]{10}$/.test(body.phone)) throw new ApiError('请输入有效的 11 位手机号');
-        if (body.mode === 'password' && (typeof body.password !== 'string' || !body.password.length || body.password.length > 128)) throw new ApiError('请输入密码（最多 128 位）');
-        if (body.mode === 'code' && (typeof body.code !== 'string' || !/^[0-9]{4,8}$/.test(body.code))) throw new ApiError('请输入有效验证码');
-        limit(`login:${ip}`, 10, 60000);
-        const isPassword = body.mode === 'password';
-        const result = await upstream(isPassword ? '/app/login/login' : '/app/login/codeLogin', isPassword ? {userphone: body.phone, password: body.password} : {phone: body.phone, code: body.code}, {...s, user: null});
-        ensureCurrent();
-        if (Number(result.status) !== 200) return send(res, 400, {msg: result.msg || '登录失败', status: result.status});
-        const user = result.data;
-        if (!user || !user.id || typeof user.token !== 'string' || !user.token) throw new ApiError('原服务未返回有效的登录凭据', 502);
-        s.user = user; s.syncPaused = false; s.localBooks = new Set(); rotate(s, res);
-        return send(res, 200, {user: publicUser(user)});
-      }
-      if (url.pathname === '/api/sms') {
-        if (typeof body.phone !== 'string' || !/^1[0-9]{10}$/.test(body.phone)) throw new ApiError('请输入有效的 11 位手机号');
-        limit(`sms-phone:${body.phone}`, 1, 60000); limit(`sms-ip:${ip}`, 5, 3600000);
-        // CodeLoginActivity.sendSMS uses h2/j.a(phone, 'login'), not legacy h2/e.l.
-        const result = await upstream('/app/sms/send', {phone: body.phone, action: 'login'}, {...s, user: null});
-        return send(res, Number(result.status) === 200 ? 200 : 400, result);
+        if (typeof body.password !== 'string' || body.password.length < (url.pathname === '/api/register' ? 8 : 1) || body.password.length > 128) throw new ApiError(url.pathname === '/api/register' ? '密码长度须为8到128位' : '手机号或密码错误', url.pathname === '/api/login' ? 401 : 400);
+        limit(`local-auth:${ip}`, 10, 60000); limit(`local-auth-phone:${url.pathname}:${body.phone}`, url.pathname === '/api/register' ? 3 : 10, url.pathname === '/api/register' ? 3600000 : 60000);
+        const authenticate = url.pathname === '/api/register' ? progressStore.registerAccount : progressStore.authenticateAccount;
+        if (typeof authenticate !== 'function') throw new ApiError('本机账号服务不可用', 503);
+        const account = await authenticate(body.phone, body.password); ensureCurrent();
+        s.user = {...account, local: true, nickname: account.nickname || account.phone, lastBookId: account.lastBookId || '', lastBookName: account.lastBookName || account.lastBookId || ''};
+        s.syncPaused = true; s.localBooks = new Set(); rotate(s, res);
+        const user = {...publicUser(s.user), id: s.user.id, userPhone: s.user.phone, nickname: s.user.nickname, local: true, lastBookId: s.user.lastBookId, lastBookName: s.user.lastBookName};
+        return send(res, 200, {user});
       }
       if (url.pathname === '/api/logout') {
-        let warning = '';
-        const former = {...s};
         sessions.delete(requestSessionId);
         // Leave the now-invalid cookie alone: a delayed logout must not clear a newer login's cookie.
         res.removeHeader('Set-Cookie');
-        try { if (former.user) { const result = await upstream('/app/login/logout', {}, former); if (Number(result.status) !== 200) warning = '本地已退出，原服务注销未确认'; } }
-        catch { warning = '本地已退出，原服务暂时无法注销'; }
-        return send(res, 200, {user: null, ...(warning ? {msg: warning} : {})});
+        return send(res, 200, {user: null});
       }
       if (url.pathname === '/api/call') {
         if (typeof body.name !== 'string') throw new ApiError('缺少接口名称');
         const params = validateParams(body.name, body.params);
-        if (['myBooks', 'homeBooks', 'userInfo', 'addUserBook', 'delUserBook', 'setBookStatus', 'userBookData', 'getBookCloudData', 'bookFileUrl'].includes(body.name) && !s.user) throw new ApiError('请先登录原账号', 401);
+        if (['myBooks', 'homeBooks', 'userInfo', 'addUserBook', 'delUserBook', 'setBookStatus', 'userBookData', 'getBookCloudData', 'bookFileUrl'].includes(body.name) && !s.user) throw new ApiError('请先登录本机账号', 401);
+        if (s.user?.local) {
+          if (body.name === 'userInfo') return send(res, 200, {status: 200, data: publicUser(s.user)});
+          if (['myBooks', 'homeBooks'].includes(body.name)) {
+            const books = await progressStore.listCachedBooks(); ensureCurrent();
+            return send(res, 200, {status: 200, data: books.map(book => ({...book, word_count: book.wordCount, local: true}))});
+          }
+          if (['addUserBook', 'delUserBook', 'setBookStatus', 'userBookData', 'getBookCloudData', 'bookFileUrl'].includes(body.name)) throw new ApiError('本机账号不使用原服务书架或云进度', 400);
+        }
         if (dictionaryCall && (params.book_id || params.bookId) && ['wordDetails', 'sentences', 'sentenceCount'].includes(body.name)) {
-          if (!s.user) throw new ApiError('请先登录原账号', 401);
+          if (!s.user) throw new ApiError('请先登录本机账号', 401);
           await bookLoader(String(params.book_id || params.bookId), {...s}, upstream); ensureCurrent();
         }
-        const result = await (dictionaryCall ? dictionaryCall(body.name, params, {...s}) : upstream(routes[body.name][0], params, {...s}));
+        const auth = s.user?.local ? {...s, user: null} : {...s};
+        const result = await (dictionaryCall ? dictionaryCall(body.name, params, auth) : upstream(routes[body.name][0], params, auth));
         ensureCurrent();
+        if (s.user?.local && Number(result.status) === 1001) throw new ApiError('该内容未在本机缓存，匿名词典服务暂不可用', 502);
         if (Number(result.status) === 1001) { s.user = null; rotate(s, res); return send(res, 401, {status: 1001, msg: result.msg || '登录已过期，请重新登录'}); }
         if (body.name === 'userInfo' && result.data) result.data = publicUser(result.data);
         return send(res, 200, result);
       }
       if (url.pathname === '/api/book-words') {
-        if (!s.user) throw new ApiError('请先登录原账号', 401);
+        if (!s.user) throw new ApiError('请先登录本机账号', 401);
         if (typeof body.book_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(body.book_id)) throw new ApiError('请选择有效词书');
         const words = await bookLoader(body.book_id, {...s}, upstream);
         ensureCurrent();
-        return send(res, 200, {words});
+        await rememberBook(s, body.book_id, body.book_name, ensureCurrent);
+        return send(res, 200, {words, bookId: body.book_id, bookName: s.user?.lastBookName || body.book_name || body.book_id});
       }
       if (url.pathname === '/api/learning') {
-        if (!s.user) throw new ApiError('请先登录原账号', 401);
+        if (!s.user) throw new ApiError('请先登录本机账号', 401);
         const bookId = body.book_id;
         if (typeof bookId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(bookId)) throw new ApiError('请选择有效词书');
         if (!['state', 'next', 'answer', 'plan', 'sync', 'review-cards', 'review-answer'].includes(body.action)) throw new ApiError('未知学习操作');
         const auth = {...s}; const userId = auth.user.id;
         const words = await bookLoader(bookId, auth, upstream); ensureCurrent();
-        if (cloudReadOnly && ['state', 'review-cards'].includes(body.action)) {
+        if (!auth.user.local && cloudReadOnly && ['state', 'review-cards'].includes(body.action)) {
           s.localBooks ||= new Set();
           if (!s.localBooks.has(bookId)) {
             try { await progressStore.synchronize(auth, bookId, {assertCurrent: ensureCurrent}); }
@@ -174,6 +192,7 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
           }
         }
         if (body.action === 'sync') {
+          if (auth.user.local) throw new ApiError('本机账号进度已保存在本机数据库，无需原服务同步');
           try {
             await progressStore.synchronize(auth, bookId, {resolve: body.resolve || '', revision: body.revision, assertCurrent: ensureCurrent});
             s.syncPaused = false;
@@ -209,8 +228,8 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
             } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(error.message, /过期|已改变|请先完成|队列中/.test(error.message) ? 409 : 400); }
             ensureCurrent();
             if (!['state', 'review-cards'].includes(body.action)) {
-              record = await progressStore.save(userId, bookId, {...record, dirty: true, revision: record.revision + 1});
-              if (!cloudReadOnly) {
+              record = await progressStore.save(userId, bookId, {...record, dirty: !auth.user.local, revision: record.revision + 1});
+              if (!auth.user.local && !cloudReadOnly) {
                 const previous = await progressStore.syncStatus(userId, bookId);
                 if (!['conflict', 'auth_required', 'permission_required'].includes(previous?.state)) await progressStore.setSyncStatus(userId, bookId, {...previous, state: 'pending', message: '', retryAt: previous?.retryAt || clock() + 300000});
               }
@@ -225,11 +244,12 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
           }
           return {learning, ...(body.action === 'review-cards' ? {reviewCards: record.snapshot.BatchTable.length ? [] : dueReviewCards(record.snapshot, words, clock()), canReview: !record.snapshot.BatchTable.length} : {}), revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: cloudReadOnly ? null : await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, cloudReadOnly, backgroundSync: backgroundSync && !cloudReadOnly};
         });
-        ensureCurrent(); return send(res, 200, result);
+        ensureCurrent(); await rememberBook(s, bookId, body.book_name, ensureCurrent);
+        return send(res, 200, {...result, bookId, bookName: s.user?.lastBookName || body.book_name || bookId});
       }
       throw new ApiError('接口不存在', 404);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) { try { expireCurrent?.(); } catch (changed) { error = changed; } }
+      if (error instanceof ApiError && error.status === 401 && !['/api/register', '/api/login'].includes(new URL(req.url, 'http://localhost').pathname)) { try { expireCurrent?.(); } catch (changed) { error = changed; } }
       if (!res.headersSent) send(res, error instanceof ApiError ? error.status : 500, {msg: error instanceof ApiError ? error.message : '服务暂时不可用，请稍后再试'});
       else res.end();
     }
@@ -247,8 +267,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const {createPostgresStorage} = await import('./postgres.mjs');
   const storage = process.env.DATABASE_URL ? await createPostgresStorage({}) : null;
   if (storage) { const result = await storage.importLegacy(process.env.PROGRESS_DIR || './data/progress'); console.log(`PG进度迁移完成：${result.records}份进度，${result.backups}份备份`); }
-  const progressStore = createProgressStore({storage, directory: process.env.PROGRESS_DIR, upstream: callUpstream});
-  const app = createApp({progressStore, bookLoader: storage ? createBookLoader({storage}) : loadBookWords, dictionaryCall: storage ? createDictionaryCache({storage, upstream: callUpstream}) : undefined});
+  const progressStore = createProgressStore({storage, directory: process.env.PROGRESS_DIR, upstream: callUpstream, cloudReadOnly: true});
+  const app = createApp({progressStore, backgroundSync: false, bookLoader: storage ? createBookLoader({storage}) : loadBookWords, dictionaryCall: storage ? createDictionaryCache({storage, upstream: callUpstream}) : undefined});
   app.listen(port, host, () => console.log(`词根单词网页版：http://${host}:${port}`));
   let stopping = false;
   const shutdown = async () => {

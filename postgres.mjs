@@ -1,5 +1,6 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {createHash} from 'node:crypto';
+import {createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual} from 'node:crypto';
+import {promisify} from 'node:util';
 import {constants} from 'node:fs';
 import {lstat, open, readdir, realpath} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -8,6 +9,10 @@ import {ApiError} from './api.mjs';
 import {encodeSnapshot} from './snapshot.mjs';
 
 const transactions = new AsyncLocalStorage();
+const scrypt = promisify(scryptCallback);
+const PASSWORD_BYTES = 64;
+const DUMMY_SALT = Buffer.alloc(16, 7);
+let passwordWork = 0;
 const HASH = /^[a-f0-9]{64}$/;
 const BOOK = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const STATES = new Set(['pending', 'syncing', 'synced', 'error', 'conflict', 'auth_required', 'permission_required']);
@@ -101,6 +106,9 @@ export async function createPostgresStorage({connectionString = process.env.DATA
         CREATE TABLE IF NOT EXISTS rootwords_progress (
           account_key text NOT NULL, book_id text NOT NULL, record jsonb NOT NULL,
           updated_at bigint NOT NULL, PRIMARY KEY (account_key, book_id));
+        CREATE TABLE IF NOT EXISTS rootwords_accounts (
+          id uuid PRIMARY KEY, phone text NOT NULL UNIQUE, password_salt bytea NOT NULL,
+          password_hash bytea NOT NULL, last_book_id text, last_book_name text, created_at bigint NOT NULL);
         CREATE TABLE IF NOT EXISTS rootwords_backups (
           id bigserial PRIMARY KEY, account_key text NOT NULL, book_id text NOT NULL,
           source text NOT NULL, record jsonb, raw_zip bytea, legacy_key text, created_at bigint NOT NULL,
@@ -165,6 +173,58 @@ export async function createPostgresStorage({connectionString = process.env.DATA
     const {rows} = await connection(accountKey).query(
       'SELECT book_id FROM rootwords_progress WHERE account_key = $1 ORDER BY book_id', [accountKey]);
     return rows.map(row => row.book_id);
+  }
+  async function listCachedBooks() {
+    const {rows} = await database.query(`SELECT DISTINCT ON (book_id) book_id, jsonb_array_length(words) AS word_count, updated_at
+      FROM rootwords_books WHERE jsonb_typeof(words) = 'array' AND jsonb_array_length(words) > 0
+      ORDER BY book_id, updated_at DESC`);
+    return rows.sort((a, b) => Number(b.updated_at) - Number(a.updated_at))
+      .map(row => ({id: row.book_id, name: row.book_id, wordCount: Number(row.word_count)}));
+  }
+  async function getLatestBook(bookId) {
+    book(bookId);
+    const {rows} = await database.query('SELECT md5 FROM rootwords_books WHERE book_id = $1 AND jsonb_array_length(words) > 0 ORDER BY updated_at DESC LIMIT 1', [bookId]);
+    return rows.length ? getBook(bookId, rows[0].md5) : null;
+  }
+  async function registerAccount(phone, password) {
+    if (typeof phone !== 'string' || !/^1[0-9]{10}$/.test(phone)) throw new ApiError('请输入有效的11位手机号');
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) throw new ApiError('密码长度须为8到128位');
+    if (passwordWork >= 4) throw new ApiError('账号服务繁忙，请稍后重试', 503);
+    passwordWork++;
+    let salt; let digest;
+    try { salt = randomBytes(16); digest = await scrypt(password, salt, PASSWORD_BYTES, {N: 16384, r: 8, p: 5, maxmem: 64 * 1024 * 1024}); }
+    finally { passwordWork--; }
+    const id = randomUUID();
+    const latest = await database.query('SELECT book_id FROM rootwords_books WHERE jsonb_array_length(words) > 0 ORDER BY updated_at DESC LIMIT 1');
+    const recent = latest.rows[0]?.book_id || null;
+    const result = await database.query(`INSERT INTO rootwords_accounts (id, phone, password_salt, password_hash, last_book_id, last_book_name, created_at)
+      VALUES ($1::uuid, $2, $3, $4, $5, $5, $6) ON CONFLICT (phone) DO NOTHING RETURNING id, phone, last_book_id, last_book_name`, [id, phone, salt, digest, recent, clock()]);
+    const row = result.rows[0];
+    if (!row) throw new ApiError('该手机号已注册，请直接登录', 409);
+    return {id: row.id, phone: row.phone, nickname: row.phone, lastBookId: row.last_book_id || '', lastBookName: row.last_book_name || '', local: true};
+  }
+  async function authenticateAccount(phone, password) {
+    if (typeof phone !== 'string' || !/^1[0-9]{10}$/.test(phone)) throw new ApiError('手机号或密码错误', 401);
+    if (typeof password !== 'string' || !password.length || password.length > 128) throw new ApiError('手机号或密码错误', 401);
+    const {rows} = await database.query('SELECT id, phone, password_salt, password_hash, last_book_id, last_book_name FROM rootwords_accounts WHERE phone = $1', [phone]);
+    const row = rows[0]; const salt = row?.password_salt || DUMMY_SALT;
+    if (passwordWork >= 4) throw new ApiError('账号服务繁忙，请稍后重试', 503);
+    passwordWork++; let actual;
+    try { actual = await scrypt(password, salt, PASSWORD_BYTES, {N: 16384, r: 8, p: 5, maxmem: 64 * 1024 * 1024}); }
+    finally { passwordWork--; }
+    const expected = row?.password_hash || Buffer.alloc(PASSWORD_BYTES);
+    if (!row || actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new ApiError('手机号或密码错误', 401);
+    return {id: row.id, phone: row.phone, nickname: row.phone, lastBookId: row.last_book_id || '', lastBookName: row.last_book_name || '', local: true};
+  }
+  async function setRecentBook(userId, bookId, bookName = bookId) {
+    book(bookId);
+    if (typeof bookName !== 'string' || !bookName.trim() || bookName.length > 120) throw new ApiError('词书名称无效');
+    const {rowCount} = await database.query('UPDATE rootwords_accounts SET last_book_id = $2, last_book_name = $3 WHERE id = $1::uuid', [userId, bookId, bookName.trim()]);
+    if (rowCount !== 1) throw new ApiError('本机账号不存在', 401);
+  }
+  async function getRecentBook(userId) {
+    const {rows} = await database.query('SELECT last_book_id, last_book_name FROM rootwords_accounts WHERE id = $1::uuid', [userId]);
+    return rows.length ? {id: rows[0].last_book_id || '', name: rows[0].last_book_name || rows[0].last_book_id || ''} : {id: '', name: ''};
   }
   function bookConnection(bookId, md5) {
     book(bookId);
@@ -254,6 +314,6 @@ export async function createPostgresStorage({connectionString = process.env.DATA
       return counts;
     });
   }
-  return {load, save, backup, archive, withLock, syncStatus, setSyncStatus, listBooks, getBook, putBook, getLookup, putLookup, importLegacy,
+  return {load, save, backup, archive, withLock, syncStatus, setSyncStatus, listBooks, listCachedBooks, getLatestBook, registerAccount, authenticateAccount, setRecentBook, getRecentBook, getBook, putBook, getLookup, putLookup, importLegacy,
     close: () => closing ||= database.end()};
 }

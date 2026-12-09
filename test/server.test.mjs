@@ -35,7 +35,14 @@ test('upstream transport errors are sanitized', async () => {
 });
 
 async function harness(t, upstream, extra={}) {
-  const server = createApp({upstream,...extra});
+  const accounts=new Map();
+  const progressStore={
+    registerAccount:async(phone,password)=>{if(accounts.has(phone))throw new ApiError('该手机号已注册，请直接登录',409);const account={id:`local:${phone}`,phone,nickname:phone,local:true,lastBookId:'',lastBookName:''};accounts.set(phone,{password,account});return account;},
+    authenticateAccount:async(phone,password)=>{const item=accounts.get(phone);if(!item||item.password!==password)throw new ApiError('手机号或密码错误',401);return item.account;},
+    getRecentBook:async()=>({id:'',name:''}),listCachedBooks:async()=>[],
+    ...extra.progressStore,
+  };
+  const server = createApp({upstream,...extra,progressStore});
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const origin = `http://127.0.0.1:${server.address().port}`; let cookie='';
@@ -45,53 +52,68 @@ async function harness(t, upstream, extra={}) {
     return {response,body:await response.json(),cookie};
   }};
 }
-test('login rotates session, keeps token private, reuses original credentials and logs out', async t => {
+test('local registration and password login rotate session; upstream calls stay anonymous', async t => {
   const calls=[];
-  const h=await harness(t,async(path,params,s)=>{calls.push({path,params,user:s.user}); return path.endsWith('/login')?{status:200,data:{id:42,nickname:'学习者',token:'private-token'}}:{status:200,data:[]};});
+  const h=await harness(t,async(path,params,s)=>{calls.push({path,params,user:s.user});return {status:200,data:[]};});
   const guest=await h.request('/api/session');
-  const login=await h.request('/api/login',{mode:'password',phone:'13800000000',password:'a&b+中文'});
-  assert.equal(login.response.status,200); assert.notEqual(login.cookie,guest.cookie);
-  assert.match(login.response.headers.get('set-cookie'),/HttpOnly; SameSite=Strict/);
-  assert.equal(login.body.user.id,42); assert.equal(login.body.user.token,undefined);
-  assert.deepEqual(calls[0].params,{userphone:'13800000000',password:'a&b+中文'});
-  await h.request('/api/call',{name:'myBooks',params:{type:'1',page:1,size:10}},{cookie:'other=value; '+login.cookie});
-  assert.equal(calls.at(-1).user.token,'private-token');
-  const logged=await h.request('/api/session'); assert.equal(logged.body.user.id,42);
-  await h.request('/api/logout',{});
-  assert.equal((await h.request('/api/session')).body.user,null);
+  const registered=await h.request('/api/register',{mode:'password',phone:'13800000000',password:'a&b+中文密码'});
+  assert.equal(registered.response.status,200); assert.notEqual(registered.cookie,guest.cookie);
+  assert.match(registered.response.headers.get('set-cookie'),/HttpOnly; SameSite=Strict/);
+  assert.equal(registered.body.user.local,true); assert.equal(registered.body.user.token,undefined);
+  const login=await h.request('/api/login',{mode:'password',phone:'13800000000',password:'a&b+中文密码'});
+  assert.equal(login.response.status,200);assert.notEqual(login.cookie,registered.cookie);
+  assert.equal(calls.length,0,'registration and login must not call upstream');
+  assert.equal((await h.request('/api/session',undefined,{cookie:registered.cookie})).body.user,null);
+  await h.request('/api/call',{name:'searchWord',params:{key:'learn'}},{cookie:'other=value; '+login.cookie});
+  assert.equal(calls.at(-1).user,null);
+  const logged=await h.request('/api/session',undefined,{cookie:login.cookie}); assert.equal(logged.body.user.id,'local:13800000000');
+  await h.request('/api/logout',{},{cookie:login.cookie});
+  assert.equal((await h.request('/api/session',undefined,{cookie:login.cookie})).body.user,null);
 });
-test('code login routes correctly and status1001 expires session',async t=>{
-  const h=await harness(t,async(path,params)=>{if(path.endsWith('/codeLogin')) {assert.deepEqual(params,{phone:'13800000000',code:'123456'});return {status:200,data:{id:1,token:'t'}};} return {status:1001,msg:'expired'};});
-  assert.equal((await h.request('/api/login',{mode:'code',phone:'13800000000',code:'123456'})).response.status,200);
-  assert.equal((await h.request('/api/call',{name:'myBooks',params:{}})).response.status,401);
-  assert.equal((await h.request('/api/session')).body.user,null);
+test('password login rejects bad credentials; anonymous upstream auth failure does not expose or clear local identity',async t=>{
+  const h=await harness(t,async(path,params,s)=>{assert.equal(s.user,null);return {status:1001,msg:'expired'};});
+  await h.request('/api/register',{phone:'13800000000',password:'password-1'});
+  assert.equal((await h.request('/api/login',{phone:'13800000000',password:'wrong-pass'})).response.status,401);
+  assert.equal((await h.request('/api/login',{mode:'code',phone:'13800000000',code:'123456'})).response.status,400);
+  const result=await h.request('/api/call',{name:'searchWord',params:{key:'learn'}});
+  assert.equal(result.response.status,502);assert.equal((await h.request('/api/session')).body.user.local,true);
 });
-test('SMS uses the active APK login flow and preserves upstream errors',async t=>{
-  const calls=[];let accepted=true;
-  const h=await harness(t,async(path,params)=>{calls.push({path,params});return path==='/app/sms/send'&&params.action==='login'?{status:accepted?200:500,msg:accepted?'ok':'短信服务暂不可用',data:null}:{status:500,msg:'发送失败'};});
-  const sent=await h.request('/api/sms',{phone:'13800000000'});
-  assert.equal(sent.response.status,200);
-  assert.deepEqual(calls[0],{path:'/app/sms/send',params:{phone:'13800000000',action:'login'}});
-  accepted=false;const failed=await h.request('/api/sms',{phone:'13900000000'});
-  assert.equal(failed.response.status,400);assert.equal(failed.body.msg,'短信服务暂不可用');
+test('recent book selection is stored per local account',async t=>{
+  const recent=new Map();const h=await harness(t,async()=>({status:200,data:[]}),{
+    bookLoader:async id=>[{word_id:'1',word:id}],
+    progressStore:{setRecentBook:async(user,id,name)=>recent.set(user,{id,name}),getRecentBook:async user=>recent.get(user)||{id:'',name:''}},
+  });
+  const a=await h.request('/api/register',{phone:'13800000000',password:'password-A'});
+  const b=await h.request('/api/register',{phone:'13900000000',password:'password-B'},{cookie:''});
+  await h.request('/api/book-words',{book_id:'book-a',book_name:'词书 A'},{cookie:a.cookie});
+  assert.equal((await h.request('/api/session',undefined,{cookie:b.cookie})).body.user.lastBookId,'');
+  await h.request('/api/book-words',{book_id:'book-b',book_name:'词书 B'},{cookie:b.cookie});
+  const recentA=await h.request('/api/session',undefined,{cookie:a.cookie});
+  const recentB=await h.request('/api/session',undefined,{cookie:b.cookie});
+  assert.deepEqual([recentA.body.user.lastBookId,recentA.body.user.lastBookName],['book-a','词书 A']);
+  assert.deepEqual([recentB.body.user.lastBookId,recentB.body.user.lastBookName],['book-b','词书 B']);
 });
-test('CSRF, login validation, unauthorized access and SMS throttling',async t=>{
+test('CSRF, local registration validation, unauthorized access and password throttling',async t=>{
   let calls=0;const h=await harness(t,async()=>{calls++;return {status:200,data:null};});
   assert.equal((await h.request('/api/call',{name:'searchWord',params:{}},{origin:'https://evil.example'})).response.status,403);
   assert.equal((await h.request('/api/call',{name:'myBooks',params:{}})).response.status,401);
-  assert.equal((await h.request('/api/login',{mode:'password',phone:'123',password:'x'})).response.status,400);
+  assert.equal((await h.request('/api/local-books')).response.status,401);
+  assert.equal((await h.request('/api/book-words',{book_id:'book'})).response.status,401);
+  assert.equal((await h.request('/api/register',{mode:'password',phone:'123',password:'x'})).response.status,400);
+  assert.equal((await h.request('/api/register',{phone:'13800000000',password:'short'})).response.status,400);
+  assert.equal((await h.request('/api/sms',{phone:'13800000000'})).response.status,404);
   assert.equal(calls,0);
-  assert.equal((await h.request('/api/sms',{phone:'13800000000'})).response.status,200);
-  assert.equal((await h.request('/api/sms',{phone:'13800000000'})).response.status,429);
-  assert.equal(calls,1);
+  for(let i=0;i<10;i++) assert.equal((await h.request('/api/login',{phone:'13800000000',password:'bad'})).response.status,401);
+  assert.equal((await h.request('/api/login',{phone:'13800000000',password:'bad'})).response.status,429);
+  assert.equal(calls,0);
 });
 test('proxy rate limits accept only explicitly trusted loopback IP headers', async t => {
   const body={mode:'password',phone:'13800000000',password:'x'};
   for (const trustProxy of [false,true]) {
     const h=await harness(t,async()=>({status:400,msg:'invalid'}),{trustProxy});
-    for(let i=0;i<10;i++) assert.equal((await h.request('/api/login',body,{'x-real-ip':'192.0.2.1'})).response.status,400);
+    for(let i=0;i<10;i++) assert.equal((await h.request('/api/login',body,{'x-real-ip':'192.0.2.1'})).response.status,401);
     assert.equal((await h.request('/api/login',body,{'x-real-ip':'192.0.2.1'})).response.status,429);
-    assert.equal((await h.request('/api/login',body,{'x-real-ip':'192.0.2.2'})).response.status,trustProxy?400:429);
+    assert.equal((await h.request('/api/login',{...body,phone:'13900000000'},{'x-real-ip':'192.0.2.2'})).response.status,trustProxy?401:429);
   }
 });
 test('session allocation is bounded before assigning a cookie', async t => {
@@ -103,53 +125,57 @@ test('session allocation is bounded before assigning a cookie', async t => {
 test('old unauthorized responses cannot invalidate a newer login', async t=>{
   let release;let started;const pending=new Promise(r=>started=r);
   const h=await harness(t,async(path,params)=>{
-    if(path.endsWith('/login'))return{status:200,data:{id:params.password,token:params.password}};
     started();return new Promise(r=>release=r);
   });
-  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'A'});
-  const old=h.request('/api/call',{name:'myBooks',params:{}});await pending;
-  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'B'});
+  await h.request('/api/register',{phone:'13800000000',password:'password-A'});
+  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'password-A'});
+  const old=h.request('/api/call',{name:'searchWord',params:{key:'learn'}});await pending;
+  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'password-A'});
   release({status:1001,msg:'old session'});const stale=await old;assert.equal(stale.response.status,409);assert.equal(stale.response.headers.get('set-cookie'),null);
-  assert.equal((await h.request('/api/session')).body.user.id,'B');
+  assert.equal((await h.request('/api/session')).body.user.id,'local:13800000000');
 });
 test('late login cannot resurrect a logged-out session',async t=>{
   let release;let started;const pending=new Promise(r=>started=r);
-  const h=await harness(t,async(path)=>{if(path.endsWith('/login')){started();return new Promise(r=>release=r);}return{status:200};});
+  const h=await harness(t,async()=>({status:200}),{progressStore:{
+    registerAccount:async(phone)=>({id:`local:${phone}`,phone,local:true}),
+    authenticateAccount:async(phone)=>{started();return new Promise(resolve=>{release=()=>resolve({id:`local:${phone}`,phone,local:true});});},
+    getRecentBook:async()=>({id:'',name:''}),listCachedBooks:async()=>[],
+  }});
   await h.request('/api/session');
   const login=h.request('/api/login',{mode:'password',phone:'13800000000',password:'A'});await pending;
-  await h.request('/api/logout',{});release({status:200,data:{id:'A',token:'token'}});
+  await h.request('/api/logout',{});release();
   assert.equal((await login).response.status,409);assert.equal((await h.request('/api/session')).body.user,null);
 });
 test('sessions expire and logout succeeds even when upstream is unavailable',async t=>{
-  let now=0;const h=await harness(t,async(path)=>{if(path.endsWith('/login'))return {status:200,data:{id:1,token:'t'}};throw new Error('offline');},{clock:()=>now});
-  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'x'});
+  let now=0;const h=await harness(t,async()=>{throw new Error('offline');},{clock:()=>now});
+  await h.request('/api/register',{phone:'13800000000',password:'password-1'});
+  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'password-1'});
   now=13*3600000;assert.equal((await h.request('/api/session')).body.user,null);
-  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'x'});
+  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'password-1'});
   assert.equal((await h.request('/api/logout',{})).response.status,200);
   assert.equal((await h.request('/api/session')).body.user,null);
 });
 test('expired authorization while loading a book clears the login session', async t => {
-  const h = await harness(t, async () => ({status:200,data:{id:'expired-user',token:'secret'}}), {bookLoader:async()=>{throw new ApiError('登录已过期',401);}});
-  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'x'});
+  const h = await harness(t, async () => ({status:200}), {bookLoader:async()=>{throw new ApiError('登录已过期',401);}});
+  await h.request('/api/register',{phone:'13800000000',password:'password-1'});
+  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'password-1'});
   assert.equal((await h.request('/api/learning',{book_id:'C4',action:'state'})).response.status,401);
   assert.equal((await h.request('/api/session')).body.user,null);
 });
-test('book shelf changes require login and preserve original fields and upstream failures',async t=>{
+test('local accounts cannot use original service shelf or cloud-progress APIs',async t=>{
   const calls=[]; const h=await harness(t,async(path,params,s)=>{
     calls.push({path,params,user:s.user});
-    if(path.endsWith('/login'))return {status:200,data:{id:7,token:'private'}};
-    return path.endsWith('/delUserBook')?{status:500,msg:'移除失败'}:{status:200,data:null};
+    return {status:200,data:null};
   });
   for(const name of ['addUserBook','delUserBook','userBookData','getBookCloudData','bookFileUrl']) {
     assert.equal((await h.request('/api/call',{name,params:{book_id:'42'}})).response.status,401);
   }
   assert.equal(calls.length,0);
-  await h.request('/api/login',{mode:'password',phone:'13800000000',password:'x'});
-  assert.equal((await h.request('/api/call',{name:'addUserBook',params:{book_id:'42'}})).body.status,200);
-  assert.deepEqual(calls.at(-1),{path:'/app/bookShelf/addUserBook',params:{book_id:'42'},user:{id:7,token:'private'}});
-  const failed=await h.request('/api/call',{name:'delUserBook',params:{book_id:42}});
-  assert.equal(failed.body.status,500);assert.equal(failed.body.msg,'移除失败');
-  assert.deepEqual(calls.at(-1).params,{book_id:42});
+  await h.request('/api/register',{phone:'13800000000',password:'password-1'});
+  for(const name of ['addUserBook','delUserBook','userBookData','getBookCloudData','bookFileUrl']) {
+    assert.equal((await h.request('/api/call',{name,params:{book_id:'42'}})).response.status,400);
+  }
+  assert.equal(calls.length,0);
 });
 test('book operations reject missing or malformed ids and arbitrary snapshot registration',()=>{
   for(const name of ['addUserBook','delUserBook','userBookData','getBookCloudData','bookFileUrl']) {

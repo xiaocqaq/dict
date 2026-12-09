@@ -16,11 +16,12 @@ const browser=await chromium.launch({headless:true,executablePath:process.env.CH
 const word={word:'subway',word_id:'1',trs:'n. 地铁；地下人行通道',rootvariant:'前缀 sub- 下',etymology:'*upo',etymology_trans:'下面，从下面向上',uk:'/ˈsʌbweɪ/',us:'/ˈsʌbweɪ/'};
 try{
   await mkdir('artifacts',{recursive:true});
-  const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.addInitScript(()=>{localStorage.setItem('rootwords:daily:v1:user:42',JSON.stringify({id:'book',name:'测试词书'}));});
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];const answers=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;const body=route.request().postDataJSON()||{};let result={status:200,data:[]};
-    if(path==='/api/session')result={user:{id:42,nickname:'布局测试'}};
+    if(path==='/api/learning'&&body.action==='answer')answers.push(body);
+    if(path==='/api/session')result={user:{id:42,nickname:'布局测试',local:true,lastBookId:'book',lastBookName:'测试词书'}};
+    else if(path==='/api/local-books')result={books:[{id:'book',name:'测试词书',wordCount:1,local:true}]};
     else if(path==='/api/learning')result={revision:1,learning:{dailyNum:20,total:100,learned:0,todayLearned:0,newRemaining:20,reviewDue:0,summaryCount:0,current:{wordId:'1',type:'RECOLLECT',stage:'STUDY',word},book:{name:'测试词书'}}};
     else if(path==='/api/call'){
       const {name,params}=body;let data=[];
@@ -36,10 +37,12 @@ try{
   });
   await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'networkidle'});
   await page.getByRole('button',{name:'继续学习',exact:true}).click();
-  await page.getByRole('button',{name:'不熟，再巩固',exact:true}).click();
+  await page.getByRole('button',{name:'显示释义',exact:true}).waitFor();const wrongAnswer=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/learning'&&response.request().postDataJSON()?.action==='answer');await page.getByRole('button',{name:'不熟，再巩固',exact:true}).click();await wrongAnswer;assert.equal(answers[0]?.known,false,'hidden recall card directly submits a wrong answer');assert.equal(await page.locator('.study-meanings').count(),0,'wrong answer does not act as reveal');
+  await page.getByRole('button',{name:'显示释义',exact:true}).click();
   const study=page.locator('#view-daily .word-content-study');await study.locator('.sentence').first().waitFor();await study.locator('.related-words .word-card').first().waitFor();
   async function checkLayout(scope,width){
     await page.setViewportSize({width,height:1000});
+    await page.evaluate(()=>document.documentElement.style.setProperty('--safe-bottom','34px'));
     const boxes=await scope.evaluate(el=>{const box=s=>{const b=el.querySelector(s).getBoundingClientRect();return{x:b.x,top:b.top,bottom:b.bottom,width:b.width};};return{meaning:box('.study-meanings'),roots:box('.study-roots'),sentence:box('.sentence-section'),related:box('.study-related-card'),separator:getComputedStyle(el.querySelector('.sentence-section')).borderTopWidth};});
     assert.equal(await scope.locator('.study-detail-grid > .study-meanings').count(),1,'meanings is an independent module');
     assert.equal(await scope.locator('.study-detail-grid > .sentence-section').count(),1,'sentences is an independent module');
@@ -51,7 +54,7 @@ try{
     assert.equal(await page.locator('.topbar').evaluate(e=>e.getBoundingClientRect().height),width<=700?47:44,'compact topbar');
     assert.equal(await study.locator('.study-word').first().evaluate(e=>getComputedStyle(e).fontFamily),await page.locator('html').evaluate(e=>getComputedStyle(e).fontFamily),'study word uses the global sans-serif stack');
     assert.equal(await study.locator('.related-words .word-link').first().evaluate(e=>getComputedStyle(e).fontFamily),await page.locator('html').evaluate(e=>getComputedStyle(e).fontFamily),'word links use the global sans-serif stack');
-    if(width<=700){const dock=await page.locator('.sidebar').evaluate(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e,'::after');return{bottom:r.bottom,position:s.position,afterBottom:s.bottom,background:s.backgroundColor};});assert.equal(dock.bottom,1000,'mobile navigation reaches viewport bottom');assert.equal(dock.position,'fixed','safe-area fill stays anchored to screen bottom');assert.equal(dock.afterBottom,'0px');assert.notEqual(dock.background,'rgba(0, 0, 0, 0)','safe-area fill paints navigation background');}
+     if(width<=700){const dock=await page.locator('.sidebar').evaluate(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return{bottom:r.bottom,position:s.position,offset:s.bottom,paddingBottom:s.paddingBottom};});assert.equal(dock.bottom,1000,'mobile navigation reaches viewport bottom with safe-area inset');assert.equal(dock.position,'fixed');assert.equal(dock.offset,'0px','dock is pinned to the screen edge');assert.equal(dock.paddingBottom,'34px','safe-area inset stays inside dock');}
     assert.equal(await page.locator('.theme-option .nav-icon').first().evaluate(e=>e.getBoundingClientRect().width),14);
     assert.ok(await scope.locator('.save-button').evaluateAll(es=>es.every(e=>{const s=getComputedStyle(e);return s.borderWidth==='0px'&&s.borderRadius==='0px'&&s.backgroundColor==='rgba(0, 0, 0, 0)';})));
     return boxes;

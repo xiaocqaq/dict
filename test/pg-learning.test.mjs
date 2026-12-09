@@ -6,6 +6,8 @@ import pg from 'pg';
 import {createPostgresStorage, hash} from '../postgres.mjs';
 import {createProgressStore} from '../progress.mjs';
 import {createApp} from '../server.mjs';
+import {createSyncWorker} from '../sync-worker.mjs';
+import {nextTask, answerTask} from '../learning.mjs';
 import {decodeSnapshot, emptySnapshot, encodeSnapshot} from '../snapshot.mjs';
 
 const HOST = 'root-words.oss-cn-zhangjiakou.aliyuncs.com';
@@ -35,7 +37,8 @@ function browser(origin) {
     });
   }
   return {
-    login: id => request('/api/login', {mode: 'password', phone: '13800000000', password: id}),
+    register: id => request('/api/register', {phone: `1380000000${id === 'A' ? 0 : 1}`, password: `test-password-${id}`}),
+    login: id => request('/api/login', {phone: `1380000000${id === 'A' ? 0 : 1}`, password: `test-password-${id}`}),
     action: (bookId, action, params = {}) => request('/api/learning', {book_id: bookId, action, ...params}),
     close() { closed = true; agent.destroy(); },
   };
@@ -68,7 +71,6 @@ async function fixture(t, cloudReadOnly = false) {
   });
   await admin.query(`CREATE SCHEMA "${schema}"`);
   const upstream = async (path, params, session) => {
-    if (path === '/app/login/login') return {status: 200, data: {id: params.password, token: `test-token-${params.password}`}};
     const id = session.user.id; const bookId = params.book_id;
     state.apiCalls.push({path, id, bookId});
     if (path === '/app/bookShelf/getBookCloudData') {
@@ -129,141 +131,144 @@ async function fixture(t, cloudReadOnly = false) {
   return {state, storages, stores, servers, pool: pools[0], openBrowser, seedCloud, advance: milliseconds => { state.now += milliseconds; }};
 }
 
-test('read-only cloud imports once then validates answers and restores solely from PostgreSQL', {skip: !process.env.TEST_DATABASE_URL, timeout: 60000}, async t => {
-  const h = await fixture(t, true);
-  const remote = emptySnapshot('readonly', 3); remote.learned_words = ['native-a'];
-  const cloud = h.seedCloud('A', 'readonly', remote);
-  const left = h.openBrowser(0); await left.login('A');
-  const imported = await left.action('readonly', 'state');
-  assert.equal(imported.status, 200); assert.equal(imported.cloudReadOnly, true);
-  assert.equal(imported.backgroundSync, false); assert.equal(imported.sync, null);
-  assert.deepEqual((await h.stores[1].load('A', 'readonly')).snapshot, remote);
-  const archives = (await h.pool.query('SELECT raw_zip FROM rootwords_backups WHERE account_key = $1 AND book_id = $2', [hash('A'), 'readonly'])).rows;
-  assert.equal(archives.length, 1); assert.deepEqual(archives[0].raw_zip, cloud.zip);
-  const next = await left.action('readonly', 'next', {revision: imported.revision, mode: 'new'});
-  assert.equal(next.status, 200); assert.equal(next.learning.current.wordId, 'native-z');
-  const answered = await left.action('readonly', 'answer', {revision: next.revision, wordId: 'native-z', type: next.learning.current.type, known: true});
-  assert.equal(answered.status, 200); assert.equal(answered.learning.todayLearned, 1);
-  assert.equal((await left.action('readonly', 'answer', {revision: next.revision, wordId: 'native-z', type: next.learning.current.type, known: true})).status, 409);
-  const local = await h.stores[1].load('A', 'readonly');
-  await h.stores[1].setSyncStatus('A', 'readonly', {state: 'error', message: 'old upload failed'});
-  h.seedCloud('A', 'readonly', emptySnapshot('readonly', 99)); h.state.failCloud = true;
-  const calls = h.state.apiCalls.length;
-  left.close();
-  const right = h.openBrowser(1); await right.login('A');
-  const restored = await right.action('readonly', 'state');
-  assert.equal(restored.status, 200); assert.equal(restored.sync, null);
-  assert.deepEqual(restored.learning, answered.learning); assert.equal(restored.revision, local.revision);
-  const legacySync = await right.action('readonly', 'sync', {resolve: 'cloud', revision: local.revision, force: true});
-  assert.equal(legacySync.status, 200); assert.deepEqual(legacySync.learning, restored.learning);
-  h.advance(600001); await h.servers[1].syncWorker.tick();
-  assert.equal(h.state.apiCalls.length, calls);
-  assert.equal(h.state.uploads.length, 0); assert.equal(h.state.registrations.length, 0);
-  assert.deepEqual(await h.stores[0].load('A', 'readonly'), local);
-  const save = h.storages[1].save; h.storages[1].save = async () => {throw new Error('fixture disk failure');};
-  try { assert.equal((await right.action('readonly', 'plan', {revision: local.revision, dailyNum: 8})).status, 500); }
-  finally { h.storages[1].save = save; }
-  assert.deepEqual(await h.stores[0].load('A', 'readonly'), local);
-  await right.login('B');
-  const other = await right.action('readonly', 'state');
-  assert.equal(other.status, 200); assert.equal(other.learning.todayLearned, 0);
-  await right.login('A');
-  assert.equal((await right.action('readonly', 'state')).learning.todayLearned, 1);
-  assert.deepEqual(await h.stores[0].load('A', 'readonly'), local);
-  assert.equal(h.state.uploads.length, 0); assert.equal(h.state.registrations.length, 0);
-});
-
-test('PostgreSQL learning survives browser disconnects and synchronizes across real server instances', {skip: !process.env.TEST_DATABASE_URL, timeout: 60000}, async t => {
+test('local HTTP accounts share PostgreSQL learning across servers without cloud synchronization', {skip: !process.env.TEST_DATABASE_URL, timeout: 60000}, async t => {
   const h = await fixture(t);
   const left = h.openBrowser(0); const right = h.openBrowser(1);
-  assert.equal((await left.login('A')).status, 200); assert.equal((await right.login('A')).status, 200);
+  const registered = await left.register('A');
+  assert.equal(registered.status, 200); assert.equal(registered.user.local, true);
+  const id = registered.user.id;
+  const loggedIn = await right.login('A');
+  assert.equal(loggedIn.status, 200); assert.equal(loggedIn.user.id, id); assert.equal(loggedIn.user.local, true);
 
-  await t.test('two browser sessions share next and answer persisted by different storage instances', async () => {
+  await t.test('two browsers share next and answer committed by different storage instances', async () => {
     const initial = await left.action('shared', 'state');
-    assert.equal(initial.status, 200); assert.equal(initial.revision, 0);
-    assert.equal(initial.storage, 'postgres'); assert.equal(initial.backgroundSync, true);
-    const next = await left.action('shared', 'next', {revision: initial.revision, mode: 'new'});
+    assert.equal(initial.status, 200); assert.equal(initial.revision, 0); assert.equal(initial.storage, 'postgres');
+    const next = await left.action('shared', 'next', {revision: 0, mode: 'new'});
     assert.equal(next.status, 200); assert.equal(next.learning.current.wordId, 'native-z');
     const observed = await right.action('shared', 'state');
     assert.equal(observed.revision, next.revision); assert.deepEqual(observed.learning, next.learning);
-    const answered = await right.action('shared', 'answer', {revision: next.revision, wordId: next.learning.current.wordId, type: next.learning.current.type, known: true});
-    assert.equal(answered.status, 200); assert.equal(answered.learning.todayLearned, 1); assert.equal(answered.dirty, true);
-    const onLeft = await left.action('shared', 'state');
-    assert.deepEqual(onLeft.learning, answered.learning); assert.equal(onLeft.revision, answered.revision);
-    const record = await h.stores[0].load('A', 'shared');
-    assert.deepEqual(await h.stores[1].load('A', 'shared'), record);
-    assert.equal(record.snapshot.LearningDataTable[0].wordId, 'native-z');
-    assert.equal(record.revision, 2); assert.equal(record.dirty, true);
+    const answer = {revision: next.revision, wordId: next.learning.current.wordId, type: next.learning.current.type, known: true};
+    const answered = await right.action('shared', 'answer', answer);
+    assert.equal(answered.status, 200); assert.equal(answered.learning.todayLearned, 1); assert.equal(answered.dirty, false);
+    assert.equal((await left.action('shared', 'answer', answer)).status, 409);
+    const record = await h.stores[0].load(id, 'shared');
+    assert.deepEqual(await h.stores[1].load(id, 'shared'), record);
+    assert.equal(record.snapshot.LearningDataTable[0].wordId, 'native-z'); assert.equal(record.revision, 2);
   });
 
-  await t.test('simultaneous answers with one revision commit once across two servers', async () => {
+  await t.test('simultaneous answers with one revision commit once across servers', async () => {
     const next = await left.action('race', 'next', {revision: 0, mode: 'new'});
     assert.equal(next.status, 200);
     const answer = {revision: next.revision, wordId: next.learning.current.wordId, type: next.learning.current.type, known: true};
     const results = await Promise.all([left.action('race', 'answer', answer), right.action('race', 'answer', answer)]);
     assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
-    const record = await h.stores[1].load('A', 'race');
+    const record = await h.stores[1].load(id, 'race');
     assert.equal(record.revision, next.revision + 1); assert.equal(record.snapshot.LearningDataTable.length, 1);
-    const current = await right.action('race', 'state');
-    assert.equal(current.learning.todayLearned, 1); assert.equal(current.revision, record.revision);
   });
 
-  await t.test('closing both browsers without logout still uploads the persisted ten-file ZIP', async () => {
+  await t.test('reconnect restores local progress, rejects cloud sync and retains failed writes', async () => {
+    const before = await h.stores[0].load(id, 'shared');
+    const original = await left.action('shared', 'state');
+    left.close();
+    const reopened = h.openBrowser(0); assert.equal((await reopened.login('A')).status, 200);
+    const restored = await reopened.action('shared', 'state');
+    assert.equal(restored.revision, before.revision); assert.deepEqual(restored.learning, original.learning);
+    assert.equal((await reopened.action('shared', 'sync', {resolve: 'cloud', revision: before.revision, force: true})).status, 400);
+    const save = h.storages[0].save; h.storages[0].save = async () => {throw new Error('fixture disk failure');};
+    try { assert.equal((await reopened.action('shared', 'plan', {revision: before.revision, dailyNum: 8})).status, 500); }
+    finally { h.storages[0].save = save; }
+    assert.deepEqual(await h.stores[1].load(id, 'shared'), before); reopened.close();
+  });
+
+  await t.test('switching local accounts isolates learning records', async () => {
+    const before = await h.stores[0].load(id, 'shared');
+    const registeredB = await right.register('B');
+    assert.equal(registeredB.status, 200); assert.equal(registeredB.user.local, true);
+    assert.notEqual(registeredB.user.id, id);
+    const clean = await right.action('shared', 'state');
+    assert.equal(clean.revision, 0); assert.equal(clean.learning.todayLearned, 0); assert.equal(clean.dirty, false);
+    const changed = await right.action('shared', 'plan', {revision: 0, dailyNum: 3});
+    assert.equal(changed.status, 200); assert.equal(changed.revision, 1);
+    assert.equal((await h.stores[0].load(registeredB.user.id, 'shared')).snapshot.config.daily_num, 3);
+    assert.deepEqual(await h.stores[0].load(id, 'shared'), before);
+    assert.equal((await right.login('A')).status, 200);
+    assert.equal((await right.action('shared', 'state')).learning.todayLearned, 1);
+  });
+  right.close(); h.advance(600001);
+  for (const server of h.servers) await server.syncWorker.tick();
+  assert.equal(h.state.apiCalls.length, 0); assert.equal(h.state.uploads.length, 0); assert.equal(h.state.registrations.length, 0);
+});
+
+test('read-only cloud storage imports once and never replaces existing PostgreSQL learning', {skip: !process.env.TEST_DATABASE_URL, timeout: 60000}, async t => {
+  const h = await fixture(t, true); const session = {user: {id: 'A', token: 'fixture-cloud-only'}};
+  const remote = emptySnapshot('readonly', 3); remote.learned_words = ['native-a'];
+  const cloud = h.seedCloud('A', 'readonly', remote);
+  await h.stores[0].synchronize(session, 'readonly');
+  assert.deepEqual((await h.stores[1].load('A', 'readonly')).snapshot, remote);
+  const archives = (await h.pool.query('SELECT raw_zip FROM rootwords_backups WHERE account_key = $1 AND book_id = $2', [hash('A'), 'readonly'])).rows;
+  assert.equal(archives.length, 1); assert.deepEqual(archives[0].raw_zip, cloud.zip);
+  await h.stores[0].withLock('A', 'readonly', async () => {
+    const record = await h.stores[0].load('A', 'readonly');
+    const next = nextTask(record.snapshot, WORDS, 'new', h.state.now);
+    answerTask(record.snapshot, WORDS, {wordId: next.current.wordId, type: next.current.type, known: true}, h.state.now);
+    await h.stores[0].save('A', 'readonly', {...record, dirty: true, revision: record.revision + 1});
+  });
+  const local = await h.stores[1].load('A', 'readonly');
+  await h.stores[1].setSyncStatus('A', 'readonly', {state: 'error', message: 'old upload failed'});
+  h.seedCloud('A', 'readonly', emptySnapshot('readonly', 99)); h.state.failCloud = true;
+  const calls = h.state.apiCalls.length;
+  await h.stores[1].synchronize(session, 'readonly', {resolve: 'cloud', revision: local.revision, force: true});
+  assert.deepEqual(await h.stores[0].load('A', 'readonly'), local);
+  assert.equal(h.state.apiCalls.length, calls); assert.equal(h.state.uploads.length, 0); assert.equal(h.state.registrations.length, 0);
+});
+
+test('legacy cloud storage keeps PostgreSQL upload, retry and conflict guarantees without HTTP login', {skip: !process.env.TEST_DATABASE_URL, timeout: 60000}, async t => {
+  const h = await fixture(t);
+  const session = {user: {id: 'A', token: 'fixture-cloud-only'}, lastSeen: NOW};
+  const worker = createSyncWorker({store: h.stores[0], getSessions: () => [session], clock: () => h.state.now});
+  const otherWorker = createSyncWorker({store: h.stores[1], getSessions: () => [session], clock: () => h.state.now});
+  async function seed(bookId, dailyNum = 3) {
+    const snapshot = emptySnapshot(bookId, dailyNum);
+    const next = nextTask(snapshot, WORDS, 'new', h.state.now);
+    answerTask(snapshot, WORDS, {wordId: next.current.wordId, type: next.current.type, known: true}, h.state.now);
+    return h.stores[0].withLock('A', bookId, () => h.stores[0].save('A', bookId, {snapshot, dirty: true, revision: 2, lastAck: 0}));
+  }
+
+  await t.test('worker uploads persisted ten-file ZIPs and shares acknowledgments across stores', async () => {
     const before = new Map();
-    for (const bookId of ['shared', 'race']) before.set(bookId, await h.stores[1].load('A', bookId));
-    assert.equal(h.state.uploads.length, 0); assert.equal(h.state.registrations.length, 0);
-    left.close(); right.close(); h.advance(300001);
-    await h.servers[0].syncWorker.tick();
+    for (const bookId of ['shared', 'race']) before.set(bookId, await seed(bookId));
+    h.advance(300001); await worker.tick();
     assert.equal(h.state.uploads.length, 2); assert.equal(h.state.registrations.length, 2);
     for (const entry of h.state.registrations) {
       assert.equal(entry.id, 'A');
       const bytes = h.state.objects.get(entry.path); const decoded = decodeSnapshot(bytes, entry.bookId);
-      assert.deepEqual(Object.keys(decoded).sort(), PARTS);
-      assert.deepEqual(decoded, before.get(entry.bookId).snapshot);
+      assert.deepEqual(Object.keys(decoded).sort(), PARTS); assert.deepEqual(decoded, before.get(entry.bookId).snapshot);
       const saved = await h.stores[1].load('A', entry.bookId);
       assert.equal(saved.dirty, false); assert.equal(saved.lastAck, entry.lastSyncTime);
       assert.equal(saved.revision, before.get(entry.bookId).revision + 1); assert.deepEqual(saved.snapshot, decoded);
       const sync = await h.stores[1].syncStatus('A', entry.bookId);
       assert.equal(sync.state, 'synced'); assert.equal(sync.lastSuccess, h.state.now);
-      const archived = (await h.pool.query('SELECT raw_zip FROM rootwords_backups WHERE account_key = $1 AND book_id = $2 AND source = $3', [hash('A'), entry.bookId, 'upload'])).rows;
-      assert.equal(archived.length, 1); assert.deepEqual(archived[0].raw_zip, bytes);
+      const archives = (await h.pool.query('SELECT raw_zip FROM rootwords_backups WHERE account_key = $1 AND book_id = $2 AND source = $3', [hash('A'), entry.bookId, 'upload'])).rows;
+      assert.equal(archives.length, 1); assert.deepEqual(archives[0].raw_zip, bytes);
     }
-    const reopened = h.openBrowser(1); await reopened.login('A');
-    const restored = await reopened.action('shared', 'state');
-    assert.equal(restored.learning.todayLearned, 1); assert.equal(restored.dirty, false); assert.equal(restored.sync.state, 'synced');
-    reopened.close();
   });
 
-  await t.test('failed background upload preserves dirty progress and persists error for another server', async () => {
-    const client = h.openBrowser(1); await client.login('A');
-    const next = await client.action('upload-failure', 'next', {revision: 0, mode: 'new'});
-    const answered = await client.action('upload-failure', 'answer', {revision: next.revision, wordId: next.learning.current.wordId, type: next.learning.current.type, known: false});
-    assert.equal(answered.status, 200);
-    const before = await h.stores[1].load('A', 'upload-failure');
-    client.close(); h.state.failUploads = true; h.advance(300001);
-    await h.servers[0].syncWorker.tick();
+  await t.test('failed worker upload preserves dirty progress and exposes retry status to another store', async () => {
+    const before = await seed('upload-failure');
+    h.state.failUploads = true; h.advance(300001); await worker.tick();
     assert.deepEqual(await h.stores[1].load('A', 'upload-failure'), before);
-    assert.equal(before.dirty, true); assert.equal(before.lastAck, 0);
     const sync = await h.stores[1].syncStatus('A', 'upload-failure');
     assert.equal(sync.state, 'error'); assert.equal(sync.attempts, 1); assert.ok(sync.retryAt > h.state.now);
     const failed = h.state.uploads.filter(entry => !entry.ok && entry.key.includes('/upload-failure_'));
-    assert.equal(failed.length, 1);
-    assert.deepEqual(decodeSnapshot(failed[0].bytes, 'upload-failure'), before.snapshot);
-    assert.ok(!h.state.registrations.some(entry => entry.bookId === 'upload-failure'));
-    const reopened = h.openBrowser(1); await reopened.login('A');
-    const restored = await reopened.action('upload-failure', 'state');
-    assert.equal(restored.dirty, true); assert.equal(restored.sync.state, 'error');
-    assert.deepEqual(restored.learning, answered.learning); reopened.close(); h.state.failUploads = false;
+    assert.equal(failed.length, 1); assert.deepEqual(decodeSnapshot(failed[0].bytes, 'upload-failure'), before.snapshot);
+    assert.ok(!h.state.registrations.some(entry => entry.bookId === 'upload-failure')); h.state.failUploads = false;
   });
 
-  await t.test('newer cloud conflict keeps both record backups and raw ZIP without replacing either side', async () => {
-    const client = h.openBrowser(0); await client.login('A');
-    const next = await client.action('conflict', 'next', {revision: 0, mode: 'new'});
-    assert.equal(next.status, 200);
-    const before = await h.stores[0].load('A', 'conflict');
+  await t.test('newer cloud conflict retains both records and raw ZIP without replacement or duplicate backups', async () => {
+    const before = await seed('conflict');
     const remote = emptySnapshot('conflict', 7); remote.learned_words = ['native-a'];
     const cloud = h.seedCloud('A', 'conflict', remote);
-    client.close(); h.advance(300001); await h.servers[0].syncWorker.tick();
+    h.advance(300001); await worker.tick();
     assert.deepEqual(await h.stores[1].load('A', 'conflict'), before);
     assert.deepEqual(h.state.cloud.get(JSON.stringify(['A', 'conflict'])), cloud.metadata);
     assert.deepEqual(h.state.objects.get(cloud.metadata.path), cloud.zip);
@@ -276,42 +281,15 @@ test('PostgreSQL learning survives browser disconnects and synchronizes across r
     assert.deepEqual(backups.find(backup => backup.raw_zip).raw_zip, cloud.zip);
     assert.deepEqual(decodeSnapshot(backups.find(backup => backup.raw_zip).raw_zip, 'conflict'), remote);
     assert.ok(!h.state.registrations.some(entry => entry.bookId === 'conflict'));
-    await h.servers[1].syncWorker.tick();
-    assert.equal((await query()).rows.length, backups.length);
-    const reopened = h.openBrowser(1); await reopened.login('A');
-    const restored = await reopened.action('conflict', 'state');
-    assert.equal(restored.dirty, true); assert.equal(restored.sync.state, 'conflict'); reopened.close();
+    await otherWorker.tick(); assert.equal((await query()).rows.length, backups.length);
   });
 
-  await t.test('manual HTTP synchronization uploads a new book when native cloud metadata returns 2001', async () => {
-    const client = h.openBrowser(0); await client.login('A');
-    const planned = await client.action('manual-first-sync', 'plan', {revision: 0, dailyNum: 3});
-    assert.equal(planned.status, 200); assert.equal(planned.dirty, true);
-    const result = await client.action('manual-first-sync', 'sync', {revision: planned.revision});
-    assert.equal(result.status, 200); assert.equal(result.dirty, false);
-    assert.equal(result.sync.state, 'synced');
-    const saved = await h.stores[1].load('A', 'manual-first-sync');
-    assert.equal(saved.snapshot.config.daily_num, 3); assert.equal(saved.dirty, false);
+  await t.test('direct synchronization uploads a new book when native metadata returns 2001', async () => {
+    await seed('manual-first-sync');
+    const result = await h.stores[0].synchronize(session, 'manual-first-sync');
+    assert.equal(result.dirty, false); assert.equal(result.snapshot.config.daily_num, 3);
+    assert.deepEqual(await h.stores[1].load('A', 'manual-first-sync'), result);
+    assert.equal((await h.stores[1].syncStatus('A', 'manual-first-sync')).state, 'synced');
     assert.equal(h.state.registrations.filter(entry => entry.bookId === 'manual-first-sync').length, 1);
-    client.close();
-  });
-
-  await t.test('switching account in one browser isolates learning and synchronization status', async () => {
-    const client = h.openBrowser(1); await client.login('A');
-    const original = await client.action('shared', 'state');
-    const before = await h.stores[0].load('A', 'shared');
-    assert.equal(original.learning.todayLearned, 1);
-    await client.login('B');
-    const clean = await client.action('shared', 'state');
-    assert.equal(clean.revision, 0); assert.equal(clean.learning.todayLearned, 0);
-    assert.equal(clean.dirty, false); assert.equal(clean.sync, null);
-    const changed = await client.action('shared', 'plan', {revision: 0, dailyNum: 3});
-    assert.equal(changed.status, 200); assert.equal(changed.revision, 1); assert.equal(changed.learning.dailyNum, 3);
-    assert.equal((await h.stores[0].load('B', 'shared')).snapshot.config.daily_num, 3);
-    assert.deepEqual(await h.stores[0].load('A', 'shared'), before);
-    await client.login('A');
-    const restored = await client.action('shared', 'state');
-    assert.deepEqual(restored.learning, original.learning); assert.equal(restored.revision, original.revision);
-    client.close();
   });
 });

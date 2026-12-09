@@ -79,6 +79,12 @@ export function createBookLoader({storage, fetcher = fetch, clock = Date.now, au
   const ttl = Math.min(authorizationTtl, 300000);
   const authorizations = new Map(); const authorizing = new Map(); const loading = new Map();
   return async function(bookId, session, upstream) {
+    if (session?.user?.local === true) {
+      if (typeof storage.getLatestBook !== 'function') throw new ApiError('本机词书缓存服务未配置', 503);
+      const cached = await storage.getLatestBook(bookId);
+      if (Array.isArray(cached) && cached.length) return cached;
+      throw new ApiError('本机尚未缓存这本词书，请选择已缓存词书', 404);
+    }
     if (!session?.user?.id || typeof session.user.token !== 'string' || !session.user.token) throw new ApiError('请先登录原账号', 401);
     const authKey = createHash('sha256').update(JSON.stringify([String(session.user.id), session.user.token, String(bookId)])).digest('hex');
     const now = clock();

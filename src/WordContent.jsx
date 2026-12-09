@@ -264,7 +264,7 @@ function SentenceContent({ word, bookId, source }) {
 }
 
 function WordBody({ source, word, bookId, children, sessionMeta, studyMode, revealDetails }) {
-  const details = useDictionaryData("wordDetails", { word, book_id: bookId }, !studyMode || revealDetails);
+  const details = useDictionaryData("wordDetails", { word, book_id: bookId });
   const roots = useDictionaryData("wordRoots", { word }, !studyMode || revealDetails);
   const structure = useDictionaryData("wordStructure", { word }, !studyMode || revealDetails);
   const data = details.data;
@@ -299,7 +299,7 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode, reve
             <SaveButton item={entry} />
           </div>
           <div className="word-pronunciation study-heading-details">
-            <Pronunciation word={word} uk={entry.uk} us={entry.us} soundmark={entry.soundmark} />
+            <Pronunciation word={word} uk={source.uk} us={source.us} soundmark={source.soundmark} />
             {sessionMeta}
           </div>
         </div>
@@ -374,7 +374,7 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode, reve
         </>}
       </section>}
       <p className="detail-notice" hidden={studyMode && !revealDetails}>
-        内容来自原词典。部分内容可能需要登录或原账号的会员权限。
+        内容来自词典数据。部分内容可能需要登录或会员权限。
       </p>
     </article>
   );

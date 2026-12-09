@@ -67,7 +67,7 @@ function validate(result) {
   return result;
 }
 
-function useDaily(bookId, enabled) {
+function useDaily(bookId, bookName, enabled) {
   const { api } = useApp();
   const apiRef = useRef(api);
   apiRef.current = api;
@@ -120,13 +120,14 @@ function useDaily(bookId, enabled) {
     patch,
     apply,
     apiRef,
+    bookName,
   });
   useDailyLifecycle({ enabled, store, patch, action });
   const focus = useCallback((value) => patch({ focus: value }), [patch]);
   return { view, action, focus };
 }
 
-function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
+function useLearningAction({ bookId, bookName, enabled, store, patch, apply, apiRef }) {
   return useCallback(
     async (name, params = {}) => {
       const current = store.current;
@@ -139,7 +140,7 @@ function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
       const request = (body) =>
         apiRef.current(
           "./api/learning",
-          { book_id: bookId, ...body },
+          { book_id: bookId, ...(bookName ? { book_name: bookName } : {}), ...body },
           REQUEST_TIMEOUT,
         );
       patch({
@@ -193,7 +194,7 @@ function useLearningAction({ bookId, enabled, store, patch, apply, apiRef }) {
         }
       }
     },
-    [apply, bookId, enabled, patch, store, apiRef],
+    [apply, bookId, bookName, enabled, patch, store, apiRef],
   );
 }
 
@@ -309,7 +310,7 @@ function Question({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => revealed ? answer({ known: false }) : setRevealed(true)}
+        onClick={() => answer({ known: false })}
       >
         不熟，再巩固
       </button>
@@ -421,6 +422,16 @@ function Question({
         </div>
       )}
       </>}
+      {recall && !revealed && (
+        <button
+          type="button"
+          className="primary reveal-meaning-button"
+          disabled={disabled}
+          onClick={() => setRevealed(true)}
+        >
+          显示释义
+        </button>
+      )}
       {recall && controls}
     </article>
   );
@@ -500,8 +511,8 @@ function Dashboard({ learning, view, action, disabled, studying }) {
 }
 
 function DailyBook({ active, bookId }) {
-  const { ready, user, openAccount, go, setDailyBack } = useApp();
-  const { view, action, focus } = useDaily(bookId, !!(ready && user && bookId));
+  const { ready, user, activeBook, openAccount, go, setDailyBack } = useApp();
+  const { view, action, focus } = useDaily(bookId, activeBook?.name || "", !!(ready && user && bookId));
   const learning = view.daily?.learning;
   const current = learning?.current;
   const studying = !!(current && view.focus);
@@ -543,7 +554,7 @@ function DailyBook({ active, bookId }) {
           </button>
         }
       >
-        登录原账号后读取每日学习进度。
+        登录账号后读取每日学习进度。
       </Empty>
     );
   else if (!bookId)

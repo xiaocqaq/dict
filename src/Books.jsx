@@ -21,6 +21,7 @@ const bookValue = (item, key) =>
     key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
   );
 function payLabel(item) {
+  if (item.local) return "本机词书";
   const value = bookValue(item, "pay_status");
   return value === ""
     ? "以原服务权限为准"
@@ -61,7 +62,7 @@ function useBookRequest(name, params, enabled) {
       current = false;
     };
   }, [key, enabled, attempt]);
-  return { ...(state.key === key ? state : { loading: enabled }), reload };
+  return { ...(enabled && state.key === key ? state : { loading: enabled }), reload };
 }
 
 function LoginPrompt() {
@@ -75,7 +76,7 @@ function LoginPrompt() {
         </button>
       }
     >
-      书架来自原应用账号；本机收藏可在“我的收藏”中查看。
+      登录后可查看你的书架；本机收藏可在“我的收藏”中查看。
     </Empty>
   );
 }
@@ -136,7 +137,7 @@ function BookCard({ item, source, onDetails, onShelf }) {
         >
           词书详情
         </button>
-        {user && bookId(item) ? (
+        {user && !user.local && bookId(item) ? (
           <button
             type="button"
             className="small-link"
@@ -162,7 +163,7 @@ function descriptionLink(item) {
 
 function BookDetails({ item, onClose }) {
   const { ready, activateBook, setBookContext, go } = useApp();
-  const resource = useBookRequest("bookInfo", { id: bookId(item) }, ready);
+  const resource = useBookRequest("bookInfo", { id: bookId(item) }, ready && !item.local);
   const data = {
     ...item,
     ...(resource.data &&
@@ -186,7 +187,7 @@ function BookDetails({ item, onClose }) {
             <p className="notice">{text(data.purchaseExplain)}</p>
           ) : null}
           <p className="notice">
-            可以开始每日学习，学习进度会保存在原账号并支持与手机同步。内容访问以原账号权限为准。
+            可以开始每日学习，学习进度会保存在你的账号中。
           </p>
           <div className="detail-actions">
             <button
@@ -416,7 +417,7 @@ function BooksContent({
     return (
       <Empty title="这里还没有词书">
         {source === "shelf"
-          ? "原服务没有返回当前账号的词书。"
+          ? user?.local ? "服务器还没有可用的缓存词书，请联系管理员。" : "原服务没有返回当前账号的词书。"
           : "试试其他分类，或稍后再来看看。"}
       </Empty>
     );
@@ -441,7 +442,8 @@ function readSource() {
 
 export default function Books({ active }) {
   const { ready, user } = useApp();
-  const [source, setSource] = useState(() => readSource() || "catalog");
+  const [selectedSource, setSource] = useState(() => readSource() || "catalog");
+  const source = user?.local ? "shelf" : selectedSource;
   const [selected, setSelected] = useState({
     primary: "",
     secondary: "",
@@ -518,14 +520,14 @@ export default function Books({ active }) {
       <div className="eyebrow">YOUR READING SHELF</div>
       <h1>词书与书架</h1>
       <p className="lead">
-        浏览原服务词书目录，登录后查看你的书架。词书访问以原账号权限为准。
+        {user?.local ? "选择服务器已有的词书，学习进度自动保存到账号。" : "浏览词书目录，登录后查看你的书架。"}
       </p>
       <div className="toolbar">
         <nav className="segmented" aria-label="词书来源">
-          {[
+          {(user?.local ? [["shelf", "可用词书"]] : [
             ["catalog", "全部词书"],
             ["shelf", "我的书架"],
-          ].map(([value, label]) => (
+          ]).map(([value, label]) => (
             <a
               key={value}
               href={`#books?source=${value}`}
