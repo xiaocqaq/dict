@@ -301,11 +301,12 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
         const result = await progressStore.withLock(userId, bookId, async () => {
           ensureCurrent();
           let record = await progressStore.load(userId, bookId); ensureCurrent();
+          const now = clock();
           if (body.action !== 'sync') {
             if (!['state', 'review-cards'].includes(body.action) && body.revision !== record.revision) throw new ApiError('学习状态已更新，请刷新后继续', 409);
             const snapshot = record.snapshot;
             try {
-            if (body.action === 'next') nextTask(snapshot, words, body.mode, clock());
+            if (body.action === 'next') nextTask(snapshot, words, body.mode, now);
             else if (body.action === 'answer') {
               const current = snapshot.BatchTable[0]; if (!current) throw new ApiError('当前没有待完成的练习', 409);
               if (body.wordId !== current.wordId || body.type !== current.type) throw new ApiError('学习任务已改变，请刷新后继续', 409);
@@ -314,12 +315,12 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
               else if (current.type === 'SPELL') known = typeof body.answerText === 'string' && body.answerText.trim().toLocaleLowerCase() === words.find(word => word.word_id === current.wordId)?.word?.toLocaleLowerCase();
               else known = typeof body.selectedWordId === 'string' && body.selectedWordId === current.wordId;
               if (typeof known !== 'boolean') throw new ApiError('答案格式无效');
-              answerTask(snapshot, words, {wordId: current.wordId, type: current.type, known}, clock());
+              answerTask(snapshot, words, {wordId: current.wordId, type: current.type, known}, now);
             } else if (body.action === 'plan') {
               if (!Number.isSafeInteger(body.dailyNum) || body.dailyNum < 1 || body.dailyNum > 200) throw new ApiError('每日新学量须为1–200的整数');
               updatePlan(snapshot, body.dailyNum);
             }
-            else if (body.action === 'review-answer') answerReviewCard(snapshot, words, {wordId: body.wordId, known: body.known}, clock());
+            else if (body.action === 'review-answer') answerReviewCard(snapshot, words, {wordId: body.wordId, known: body.known}, now);
             else if (!['state', 'review-cards'].includes(body.action)) throw new ApiError('未知学习操作');
             } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(error.message, /过期|已改变|请先完成|队列中/.test(error.message) ? 409 : 400); }
             ensureCurrent();
@@ -332,13 +333,28 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
             }
           }
           ensureCurrent();
-          const learning = getLearningState(record.snapshot, words, clock());
-          if (learning.current && ['SELECT_CHINESE', 'SELECT_WORD', 'VOICE'].includes(learning.current.type)) {
-            const index = words.findIndex(word => word.word_id === learning.current.wordId);
-            learning.choices = [learning.current.word, ...words.slice(Math.max(0, index - 3), index).concat(words.slice(index + 1, index + 4))].filter(Boolean).slice(0, 4).map(word => ({wordId: word.word_id, word: word.word, meaning: word.full_meaning}));
+          const learning = getLearningState(record.snapshot, words, now);
+          if (learning.current?.word && ['SELECT_CHINESE', 'SELECT_WORD', 'VOICE'].includes(learning.current.type)) {
+            const target = learning.current.word;
+            const label = word => String((learning.current.type === 'SELECT_CHINESE' ? word.full_meaning : word.word) ?? '').trim().toLowerCase();
+            const used = new Set(['', label(target)]);
+            const ids = new Set([target.word_id]);
+            const options = [target];
+            const candidates = words.slice();
+            while (options.length < 4 && candidates.length) {
+              const i = randomInt(candidates.length);
+              const word = candidates[i];
+              candidates[i] = candidates.at(-1);
+              candidates.pop();
+              const key = label(word);
+              if (ids.has(word.word_id) || used.has(key)) continue;
+              ids.add(word.word_id); used.add(key); options.push(word);
+            }
+            learning.choices = options.map(word => ({wordId: word.word_id, word: word.word, meaning: word.full_meaning}));
             for (let i = learning.choices.length - 1; i > 0; i--) { const j = randomInt(i + 1); [learning.choices[i], learning.choices[j]] = [learning.choices[j], learning.choices[i]]; }
           }
-          return {learning, ...(body.action === 'review-cards' ? {reviewCards: record.snapshot.BatchTable.length ? [] : dueReviewCards(record.snapshot, words, clock()), canReview: !record.snapshot.BatchTable.length} : {}), revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: cloudReadOnly ? null : await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, cloudReadOnly, backgroundSync: backgroundSync && !cloudReadOnly};
+          const canReview = !learning.current;
+          return {learning, ...(body.action === 'review-cards' ? {reviewCards: canReview ? dueReviewCards(record.snapshot, words, now) : [], canReview} : {}), revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: cloudReadOnly ? null : await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, cloudReadOnly, backgroundSync: backgroundSync && !cloudReadOnly};
         });
         ensureCurrent(); await rememberBook(s, bookId, body.book_name, ensureCurrent);
         return send(res, 200, {...result, bookId, bookName: s.user?.lastBookName || body.book_name || bookId});

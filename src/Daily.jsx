@@ -26,7 +26,7 @@ const MODES = [
     id: "review",
     label: "到期复习",
     count: "reviewDue",
-    caption: "温习，记得更牢",
+    caption: "今日待复习总数，分组完成",
   },
   {
     id: "summary",
@@ -68,7 +68,7 @@ function validate(result) {
   return result;
 }
 
-function useDaily(bookId, bookName, enabled) {
+function useDaily(bookId, bookName, enabled, active) {
   const { api } = useApp();
   const apiRef = useRef(api);
   apiRef.current = api;
@@ -94,10 +94,13 @@ function useDaily(bookId, bookName, enabled) {
           result.learning.current?.wordId &&
         previous.daily?.learning?.current?.type === result.learning.current?.type &&
         previous.daily?.learning?.date === result.learning.date;
+      if (sameQuestion && previous.daily.revision === result.revision && previous.daily.learning.choices) {
+        result = { ...result, learning: { ...result.learning, choices: previous.daily.learning.choices } };
+      }
       patch({
         daily: result,
         error: params.passive ? previous.error : null,
-        status:
+        status: params.passive ? previous.status :
           action === "state" ? "已读取本机学习进度" : "学习进度已保存到本机",
         mode:
           STAGES[stage] ||
@@ -123,7 +126,7 @@ function useDaily(bookId, bookName, enabled) {
     apiRef,
     bookName,
   });
-  useDailyLifecycle({ enabled, store, patch, action });
+  useDailyLifecycle({ active, enabled, store, patch, action });
   const focus = useCallback((value) => patch({ focus: value }), [patch]);
   return { view, action, focus };
 }
@@ -134,7 +137,6 @@ function useLearningAction({ bookId, bookName, enabled, store, patch, apply, api
       const current = store.current;
       if (!enabled || !current.mounted || current.locked) return false;
       if (name !== "state" && !current.value.daily) return false;
-      current.locked = true;
       const generation = current.generation;
       const isCurrent = () =>
         store.current.mounted && store.current.generation === generation;
@@ -144,15 +146,28 @@ function useLearningAction({ bookId, bookName, enabled, store, patch, apply, api
           { book_id: bookId, ...(bookName ? { book_name: bookName } : {}), ...body },
           REQUEST_TIMEOUT,
         );
+      if (params.passive && current.value.daily) {
+        if (current.refresh) return false;
+        const token = {};
+        current.refresh = token;
+        try {
+          const result = await request({ action: "state", passive: true });
+          if (!isCurrent() || current.refresh !== token) return false;
+          apply(result, "state", params);
+          return true;
+        } catch {
+          return false;
+        } finally {
+          if (current.refresh === token) current.refresh = null;
+        }
+      }
+      // A read begun before this action must not overwrite its result.
+      current.refresh = null;
+      current.locked = true;
       patch({
         busy: true,
-        ...(params.passive
-          ? {}
-          : {
-              error: null,
-              status:
-                name === "answer" ? "正在保存回答…" : "正在载入学习进度…",
-            }),
+        error: null,
+        status: name === "answer" ? "正在保存回答…" : "正在载入学习进度…",
       });
       try {
         const result = await request({
@@ -199,44 +214,36 @@ function useLearningAction({ bookId, bookName, enabled, store, patch, apply, api
   );
 }
 
-function useDailyLifecycle({ enabled, store, patch, action }) {
-  const refresh = useCallback(() => {
-    if (
-      enabled &&
-      navigator.onLine !== false &&
-      document.visibilityState !== "hidden"
-    )
-      return action("state", { passive: true });
-    return false;
-  }, [action, enabled]);
+function useDailyLifecycle({ active, enabled, store, patch, action }) {
   useEffect(() => {
     const current = store.current;
     current.mounted = true;
     current.generation++;
     current.locked = false;
     patch(INITIAL);
-    const generation = current.generation;
-    if (enabled)
-      void Promise.resolve().then(() => {
-        if (!current.mounted || current.generation !== generation) return false;
-        return action("state");
-      });
-    const timer = enabled
-      ? window.setInterval(() => void refresh(), REFRESH_INTERVAL)
-      : null;
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void refresh();
-    };
-    window.addEventListener("online", refresh);
-    document.addEventListener("visibilitychange", onVisible);
     return () => {
       current.mounted = false;
       current.generation++;
+    };
+  }, [action, patch, store]);
+  useEffect(() => {
+    if (!enabled || !active) return;
+    const refresh = () => {
+      if (navigator.onLine !== false && document.visibilityState !== "hidden") {
+        void action("state", { passive: Boolean(store.current.value.daily) });
+      }
+    };
+    refresh();
+    const timer = window.setInterval(refresh, REFRESH_INTERVAL);
+    window.addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      store.current.refresh = null;
       window.clearInterval(timer);
       window.removeEventListener("online", refresh);
-      document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("visibilitychange", refresh);
     };
-  }, [action, enabled, patch, refresh, store]);
+  }, [active, action, enabled, store]);
 }
 
 function Plan({ dailyNum, disabled, action }) {
@@ -514,7 +521,7 @@ function Dashboard({ learning, view, action, disabled, studying }) {
 
 function DailyBook({ active, bookId }) {
   const { ready, user, activeBook, openAccount, go, setDailyBack } = useApp();
-  const { view, action, focus } = useDaily(bookId, activeBook?.name || "", !!(ready && user && bookId));
+  const { view, action, focus } = useDaily(bookId, activeBook?.name || "", !!(ready && user && bookId), active);
   const learning = view.daily?.learning;
   const current = learning?.current;
   const studying = !!(current && view.focus);

@@ -430,6 +430,9 @@ main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 60px; }
 .topbar-actions { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .theme-control { display: flex; flex-shrink: 0; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .theme-option { width: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--muted); }
+@media (max-width: 700px), (pointer: coarse) {
+  .theme-option { min-width: 44px; min-height: 44px; }
+}
 .theme-option[aria-pressed=true] { background: var(--tint); color: var(--accent); }
 .theme-option .nav-icon { width: 14px; height: 14px; }
 .is-studying .daily-card.has-reference { padding: 0; border: 0; background: transparent; box-shadow: none; }
@@ -478,7 +481,6 @@ main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 60px; }
   .is-studying .word-content-study .study-reference { padding: 10px 0 0; border-left: 0; border-top: 1px solid var(--line); }
   .topbar { gap: 8px; padding: 4px 12px; }
   .topbar-actions { gap: 4px; margin-left: auto; }
-  .theme-option { width: 32px; min-height: 32px; }
   .account-button { padding: 4px; }
   .account-button #account-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .word-content-study .study-word-card, .word-content-study > .sentence-section { padding: 14px; }

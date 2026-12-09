@@ -280,6 +280,7 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount, setD
   const [activeBook, setActiveBook] = useState(null);
   const [bookContext, setBookContext] = useState(null);
   const [detail, setDetail] = useState(null);
+  const selectedBook = useRef(false);
   useEffect(() => {
     let current = true;
     const id = text(user?.lastBookId);
@@ -293,7 +294,7 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount, setD
     setActiveBook(fallback);
     api("/api/local-books")
       .then((result) => {
-        if (!current) return;
+        if (!current || selectedBook.current) return;
         const books = Array.isArray(result.books) ? result.books : [];
         const match = books.find((book) => text(book.id) === id);
         const book = { ...fallback, name: text(user.lastBookName) || text(match?.name) || id };
@@ -301,7 +302,7 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount, setD
         setBookContext(book);
         try { localStorage.setItem(activeKey, JSON.stringify(book)); } catch {}
       })
-      .catch(() => { if (current) setBookContext(fallback); });
+      .catch(() => { if (current && !selectedBook.current) setBookContext(fallback); });
     return () => { current = false; };
   }, [activeKey, api, user?.id, user?.lastBookId, user?.lastBookName]);
   useEffect(() => {
@@ -370,6 +371,7 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount, setD
         return;
       }
       const book = { id, name: text(item.name) || "我的词书" };
+      selectedBook.current = true;
       try {
         localStorage.setItem(activeKey, JSON.stringify(book));
       } catch {

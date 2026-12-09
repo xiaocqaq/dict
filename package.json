@@ -11,7 +11,7 @@
     "build": "vite build",
     "dev": "vite",
     "test": "node --test --test-concurrency=1",
-    "test:browser": "node browser-tests/auth.mjs && node browser-tests/react.mjs && node browser-tests/background-sync.mjs && node browser-tests/admin.mjs"
+    "test:browser": "node browser-tests/auth.mjs && node browser-tests/react.mjs && node browser-tests/background-sync.mjs && node browser-tests/admin.mjs && node browser-tests/layout.mjs && node browser-tests/learning-ui.mjs"
   },
   "dependencies": {
     "pg": "8.16.3",

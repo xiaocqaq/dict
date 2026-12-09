@@ -52,16 +52,17 @@ test('newRemaining stays stable while exercises for a new word are unfinished', 
   assert.equal(getLearningState(snapshot, words, now).newRemaining, 1);
 });
 
-test('review selects highest due round first, then minimum list and all its words', () => {
+test('review chooses the highest round and oldest list, with frequent misses first within the group', () => {
   const snapshot = emptySnapshot('book');
   snapshot.LearningDataTable = [
     row('1', {list: 8, reviewTimes: 2, reviewDate2: '2026-12-01'}),
     row('2', {list: 2, reviewTimes: 2, reviewDate2: '2026-12-04'}),
-    row('3', {list: 2, reviewTimes: 2, reviewDate2: '2026-12-03'}),
+    row('3', {list: 2, reviewTimes: 2, reviewDate2: '2026-12-03', learnWrong: 2}),
     row('4', {list: 1}), row('5', {list: 1, reviewTimes: 3, reviewDate3: '2026-12-06'}),
   ];
+  assert.deepEqual(dueReviewCards(snapshot, words, now).map(word => word.word_id), ['3', '2']);
   assert.equal(nextTask(snapshot, words, 'review', now).reviewDue, 4);
-  assert.deepEqual(snapshot.BatchTable.map(task => task.wordId), ['2','3']);
+  assert.deepEqual(snapshot.BatchTable.map(task => task.wordId), ['3','2']);
   answer(snapshot); answer(snapshot);
   assert.deepEqual(snapshot.BatchTable.map(task => task.wordId), ['1']);
   answer(snapshot);
@@ -97,7 +98,7 @@ test('flashcard review does not discard an active daily batch', () => {
   assert.deepEqual(snapshot, preserved);
 });
 
-test('multiple exercises record wrong counts and advance each review word only once', () => {
+test('review advances only after every exercise is correct on the same day, including after reload', () => {
   let snapshot = emptySnapshot('book');
   snapshot.BookAlgorithmTable.isSpellInReview = true;
   snapshot.LearningDataTable = [row('1')];
@@ -107,14 +108,17 @@ test('multiple exercises record wrong counts and advance each review word only o
   assert.equal(snapshot.LearningDataTable[0].reviewWrong1, 1);
   snapshot = decodeSnapshot(encodeSnapshot(snapshot), 'book');
   assert.equal(nextTask(snapshot, words, 'new', now).current.type, 'SPELL');
-  answer(snapshot, false);
-  assert.equal(snapshot.LearningDataTable[0].reviewTimes, 1);
+  answer(snapshot, true);
+  assert.equal(snapshot.LearningDataTable[0].reviewTimes, 0);
   assert.equal(snapshot.LearningDataTable[0].reviewDate1, '2026-12-07');
-  assert.equal(snapshot.LearningDataTable[0].reviewWrong1, 2);
+  assert.equal(snapshot.LearningDataTable[0].reviewWrong1, 1);
   assert.deepEqual(snapshot.SummaryTable, [{wordId: '1'}]);
   assert.equal(nextTask(snapshot, words, 'review', now).current, null);
-  snapshot.BookAlgorithmTable.intervalBeforeReview_2 = 0;
-  assert.equal(nextTask(snapshot, words, 'review', now).current, null);
+  const tomorrow = now + 86400000;
+  assert.equal(nextTask(snapshot, words, 'review', tomorrow).current.wordId, '1');
+  answer(snapshot, true, tomorrow); answer(snapshot, true, tomorrow);
+  assert.equal(snapshot.LearningDataTable[0].reviewTimes, 1);
+  assert.equal(snapshot.LearningDataTable[0].reviewDate1, '2026-12-08');
 });
 
 test('new wrong answers create one learning row, summary retries until correct', () => {
@@ -153,17 +157,21 @@ test('refresh preserves batch, source word fields, and imported unknown data', (
   assert.deepEqual(snapshot, preserved);
 });
 
-test('dated daily rollover clears old transient tasks and summary', () => {
-  const snapshot = emptySnapshot('book', 1);
-  nextTask(snapshot, words, 'new', now); snapshot.SummaryTable = [{wordId:'2'}];
+test('rollover clears old daily tasks but keeps wrong words available for practice', () => {
+  const snapshot = emptySnapshot('book', 2);
+  nextTask(snapshot, words, 'new', now);
+  answer(snapshot, false);
   snapshot.TodayTaskTable = [{wordId:'24'}];
   const tomorrow = now + 86400000;
-  const state = nextTask(snapshot, words, 'new', tomorrow);
+  assert.equal(getLearningState(snapshot, words, tomorrow).current, null);
+  assert.equal(getLearningState(snapshot, words, tomorrow).summaryCount, 1);
+  const state = nextTask(snapshot, words, 'summary', tomorrow);
   assert.equal(state.date, '2026-12-08');
-  assert.equal(snapshot.SummaryTable.length, 0);
+  assert.equal(state.current.wordId, '1');
   assert.deepEqual(snapshot.TodayTaskTable, []);
-  assert.deepEqual(snapshot.BatchTable, [{wordId:'1', type:'RECOLLECT'}]);
-  assert.deepEqual(snapshot.CleanUpRecordTable.at(-1), {date:'2026-12-08', stage:'STUDY'});
+  answer(snapshot, true, tomorrow);
+  assert.equal(snapshot.SummaryTable.length, 0);
+  assert.equal(nextTask(snapshot, words, 'new', tomorrow).current.wordId, '2');
 });
 
 test('expired batches reject answers without recording learning progress', () => {
