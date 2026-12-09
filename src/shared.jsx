@@ -11,17 +11,15 @@ export function Pronunciation({ word, uk, us, soundmark }) {
   let american = text(us);
   const combined = text(soundmark);
   if (!british && !american) {
+    const labeled = combined.match(/^英\s*([\s\S]+?)[\s·]*美\s*(.+)$/);
     const pair = combined.match(/(?:英\s*)?([^·]+?)\s*·\s*(?:美\s*)?(.+)/);
-    if (pair) [british, american] = [pair[1].trim(), pair[2].trim()];
+    if (labeled) [british, american] = [labeled[1].trim(), labeled[2].trim()];
+    else if (pair) [british, american] = [pair[1].trim(), pair[2].trim()];
   }
   return (
     <p className="phonetics pronunciation-pair">
-      {british ? (
-        <>英 {british} <VoiceButton word={word} type={2} className="inline-voice-button" /></>
-      ) : combined}
-      {american ? (
-        <> · 美 {american} <VoiceButton word={word} type={1} className="inline-voice-button" /></>
-      ) : null}
+      {british ? <span className="pronunciation-item">英 {british}<VoiceButton word={word} type={2} className="inline-voice-button" /></span> : null}
+      {american ? <span className="pronunciation-item">美 {american}<VoiceButton word={word} type={1} className="inline-voice-button" /></span> : !british && combined ? combined : null}
       {!british && !american && (
         <>
           <VoiceButton word={word} type={2} className="inline-voice-button" />

@@ -59,7 +59,7 @@ try {
   }
   await page.goto(`http://127.0.0.1:${server.address().port}`, {waitUntil: 'networkidle'});
   await page.locator('#account-button').click();
-  await page.locator('#login-phone').fill('13800000000'); await page.locator('#login-password').fill('fixture'); await page.locator('#login-submit').click();
+  await page.locator('#login-username').fill('13800000000'); await page.locator('#login-password').fill('fixture'); await page.locator('#login-submit').click();
   await page.waitForFunction(() => document.querySelector('#account-label').textContent === '后台测试');
   await page.locator('[data-view=books]').click(); await page.locator('[data-book-source=shelf]').click();
   await page.getByRole('button', {name: '开始学习', exact: true}).click();

@@ -107,8 +107,15 @@ export async function createPostgresStorage({connectionString = process.env.DATA
           account_key text NOT NULL, book_id text NOT NULL, record jsonb NOT NULL,
           updated_at bigint NOT NULL, PRIMARY KEY (account_key, book_id));
         CREATE TABLE IF NOT EXISTS rootwords_accounts (
-          id uuid PRIMARY KEY, phone text NOT NULL UNIQUE, password_salt bytea NOT NULL,
+          id uuid PRIMARY KEY, phone text UNIQUE, password_salt bytea NOT NULL,
           password_hash bytea NOT NULL, last_book_id text, last_book_name text, created_at bigint NOT NULL);
+        ALTER TABLE rootwords_accounts ALTER COLUMN phone DROP NOT NULL;
+        ALTER TABLE rootwords_accounts ADD COLUMN IF NOT EXISTS username text;
+        ALTER TABLE rootwords_accounts ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'user';
+        ALTER TABLE rootwords_accounts ADD COLUMN IF NOT EXISTS disabled boolean NOT NULL DEFAULT false;
+        CREATE UNIQUE INDEX IF NOT EXISTS rootwords_accounts_username_unique ON rootwords_accounts (lower(username)) WHERE username IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS rootwords_settings (name text PRIMARY KEY, value boolean NOT NULL);
+        INSERT INTO rootwords_settings (name, value) VALUES ('registration_open', true) ON CONFLICT (name) DO NOTHING;
         CREATE TABLE IF NOT EXISTS rootwords_backups (
           id bigserial PRIMARY KEY, account_key text NOT NULL, book_id text NOT NULL,
           source text NOT NULL, record jsonb, raw_zip bytea, legacy_key text, created_at bigint NOT NULL,
@@ -186,8 +193,13 @@ export async function createPostgresStorage({connectionString = process.env.DATA
     const {rows} = await database.query('SELECT md5 FROM rootwords_books WHERE book_id = $1 AND jsonb_array_length(words) > 0 ORDER BY updated_at DESC LIMIT 1', [bookId]);
     return rows.length ? getBook(bookId, rows[0].md5) : null;
   }
-  async function registerAccount(phone, password) {
-    if (typeof phone !== 'string' || !/^1[0-9]{10}$/.test(phone)) throw new ApiError('请输入有效的11位手机号');
+  async function registerAccount(identity, password, mode = 'phone') {
+    if (mode === 'username') {
+      if (typeof identity !== 'string' || !/^[A-Za-z0-9_]{3,32}$/.test(identity)) throw new ApiError('用户名须为3到32位字母、数字或下划线');
+      if (/^1[0-9]{10}$/.test(identity)) throw new ApiError('用户名不能使用手机号格式，请加入字母或下划线');
+    } else if (mode !== 'phone' || typeof identity !== 'string' || !/^1[0-9]{10}$/.test(identity)) throw new ApiError('请输入有效的11位手机号');
+    const setting = await database.query("SELECT value FROM rootwords_settings WHERE name = 'registration_open'");
+    if (!setting.rows[0]?.value) throw new ApiError('当前已关闭注册', 403);
     if (typeof password !== 'string' || password.length < 8 || password.length > 128) throw new ApiError('密码长度须为8到128位');
     if (passwordWork >= 4) throw new ApiError('账号服务繁忙，请稍后重试', 503);
     passwordWork++;
@@ -197,25 +209,37 @@ export async function createPostgresStorage({connectionString = process.env.DATA
     const id = randomUUID();
     const latest = await database.query('SELECT book_id FROM rootwords_books WHERE jsonb_array_length(words) > 0 ORDER BY updated_at DESC LIMIT 1');
     const recent = latest.rows[0]?.book_id || null;
-    const result = await database.query(`INSERT INTO rootwords_accounts (id, phone, password_salt, password_hash, last_book_id, last_book_name, created_at)
-      VALUES ($1::uuid, $2, $3, $4, $5, $5, $6) ON CONFLICT (phone) DO NOTHING RETURNING id, phone, last_book_id, last_book_name`, [id, phone, salt, digest, recent, clock()]);
+    const result = mode === 'username'
+      ? await database.query(`INSERT INTO rootwords_accounts (id, username, password_salt, password_hash, last_book_id, last_book_name, created_at)
+        VALUES ($1::uuid, $2, $3, $4, $5, $5, $6) ON CONFLICT DO NOTHING RETURNING id, username, phone, role, disabled, last_book_id, last_book_name`, [id, identity, salt, digest, recent, clock()])
+      : await database.query(`INSERT INTO rootwords_accounts (id, phone, password_salt, password_hash, last_book_id, last_book_name, created_at)
+        VALUES ($1::uuid, $2, $3, $4, $5, $5, $6) ON CONFLICT (phone) DO NOTHING RETURNING id, username, phone, role, disabled, last_book_id, last_book_name`, [id, identity, salt, digest, recent, clock()]);
     const row = result.rows[0];
-    if (!row) throw new ApiError('该手机号已注册，请直接登录', 409);
-    return {id: row.id, phone: row.phone, nickname: row.phone, lastBookId: row.last_book_id || '', lastBookName: row.last_book_name || '', local: true};
+    if (!row) throw new ApiError(mode === 'username' ? '该用户名已注册' : '该手机号已注册，请直接登录', 409);
+    return {id: row.id, phone: row.phone, username: row.username, role: row.role || 'user', nickname: row.username || row.phone, lastBookId: row.last_book_id || '', lastBookName: row.last_book_name || '', local: true};
   }
-  async function authenticateAccount(phone, password) {
-    if (typeof phone !== 'string' || !/^1[0-9]{10}$/.test(phone)) throw new ApiError('手机号或密码错误', 401);
-    if (typeof password !== 'string' || !password.length || password.length > 128) throw new ApiError('手机号或密码错误', 401);
-    const {rows} = await database.query('SELECT id, phone, password_salt, password_hash, last_book_id, last_book_name FROM rootwords_accounts WHERE phone = $1', [phone]);
+  async function authenticateAccount(identity, password, mode = 'phone') {
+    if (typeof identity !== 'string' || (mode === 'username' ? !/^[A-Za-z0-9_]{3,32}$/.test(identity) : !/^1[0-9]{10}$/.test(identity))) throw new ApiError('账号或密码错误', 401);
+    if (typeof password !== 'string' || !password.length || password.length > 128) throw new ApiError('账号或密码错误', 401);
+    let {rows} = await database.query(`SELECT id, phone, username, role, disabled, password_salt, password_hash, last_book_id, last_book_name FROM rootwords_accounts WHERE ${mode === 'username' ? 'lower(username) = lower($1)' : 'phone = $1'}`, [identity]);
+    if (!rows[0] && mode === 'username' && /^1[0-9]{10}$/.test(identity)) {
+      ({rows} = await database.query('SELECT id, phone, username, role, disabled, password_salt, password_hash, last_book_id, last_book_name FROM rootwords_accounts WHERE phone = $1', [identity]));
+    }
     const row = rows[0]; const salt = row?.password_salt || DUMMY_SALT;
     if (passwordWork >= 4) throw new ApiError('账号服务繁忙，请稍后重试', 503);
     passwordWork++; let actual;
     try { actual = await scrypt(password, salt, PASSWORD_BYTES, {N: 16384, r: 8, p: 5, maxmem: 64 * 1024 * 1024}); }
     finally { passwordWork--; }
     const expected = row?.password_hash || Buffer.alloc(PASSWORD_BYTES);
-    if (!row || actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new ApiError('手机号或密码错误', 401);
-    return {id: row.id, phone: row.phone, nickname: row.phone, lastBookId: row.last_book_id || '', lastBookName: row.last_book_name || '', local: true};
+    if (!row || row.disabled || actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new ApiError('账号或密码错误', 401);
+    return {id: row.id, phone: row.phone, username: row.username, role: row.role || 'user', nickname: row.username || row.phone, lastBookId: row.last_book_id || '', lastBookName: row.last_book_name || '', local: true};
   }
+  async function getAccount(id) { const {rows} = await database.query('SELECT id, username, phone, role, disabled FROM rootwords_accounts WHERE id = $1::uuid', [id]); return rows[0] || null; }
+  async function listAccounts() { const {rows} = await database.query('SELECT id, username, role, disabled, created_at FROM rootwords_accounts ORDER BY created_at DESC'); return rows; }
+  async function setAccountDisabled(id, disabled) { const {rows} = await database.query("UPDATE rootwords_accounts SET disabled = $2 WHERE id = $1::uuid AND (NOT $2 OR role <> 'admin') RETURNING id, username, role, disabled", [id, disabled]); if (!rows[0]) throw new ApiError('账号不存在或不能停用管理员账号', 409); return rows[0]; }
+  async function getRegistrationOpen() { const {rows} = await database.query("SELECT value FROM rootwords_settings WHERE name = 'registration_open'"); return rows[0].value; }
+  async function setRegistrationOpen(value) { await database.query("UPDATE rootwords_settings SET value = $1 WHERE name = 'registration_open'", [value]); return value; }
+  async function promoteAdmin(username) { const {rowCount} = await database.query("UPDATE rootwords_accounts SET role = 'admin', disabled = false WHERE lower(username) = lower($1)", [username]); if (!rowCount) throw new ApiError('用户名账号不存在', 404); }
   async function setRecentBook(userId, bookId, bookName = bookId) {
     book(bookId);
     if (typeof bookName !== 'string' || !bookName.trim() || bookName.length > 120) throw new ApiError('词书名称无效');
@@ -314,6 +338,6 @@ export async function createPostgresStorage({connectionString = process.env.DATA
       return counts;
     });
   }
-  return {load, save, backup, archive, withLock, syncStatus, setSyncStatus, listBooks, listCachedBooks, getLatestBook, registerAccount, authenticateAccount, setRecentBook, getRecentBook, getBook, putBook, getLookup, putLookup, importLegacy,
+  return {load, save, backup, archive, withLock, syncStatus, setSyncStatus, listBooks, listCachedBooks, getLatestBook, registerAccount, authenticateAccount, getAccount, listAccounts, setAccountDisabled, getRegistrationOpen, setRegistrationOpen, promoteAdmin, setRecentBook, getRecentBook, getBook, putBook, getLookup, putLookup, importLegacy,
     close: () => closing ||= database.end()};
 }

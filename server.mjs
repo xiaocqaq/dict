@@ -100,42 +100,82 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
       const ip = clientIp(req);
       clean(clock());
       limit(`api:${ip}`, 240, 60000);
-      if (!['/api/session', '/api/register', '/api/login', '/api/logout', '/api/local-books', '/api/call', '/api/book-words', '/api/learning'].includes(url.pathname)) throw new ApiError('接口不存在', 404);
-      if (req.method !== (['/api/session', '/api/local-books'].includes(url.pathname) ? 'GET' : 'POST')) throw new ApiError('不支持的请求方法', 405);
+      const adminPath = url.pathname === '/api/admin/users' || url.pathname.startsWith('/api/admin/users/') || url.pathname === '/api/admin/settings';
+      if (!['/api/session', '/api/register', '/api/login', '/api/logout', '/api/local-books', '/api/call', '/api/book-words', '/api/learning', '/api/admin/users', '/api/admin/settings'].includes(url.pathname) && !/^\/api\/admin\/users\/[^/]+$/.test(url.pathname)) throw new ApiError('接口不存在', 404);
+      const expectedMethod = url.pathname === '/api/session' || url.pathname === '/api/local-books' || (url.pathname === '/api/admin/users' && req.method === 'GET') || (url.pathname === '/api/admin/settings' && req.method === 'GET') ? 'GET' : url.pathname.startsWith('/api/admin/users/') ? 'PATCH' : url.pathname === '/api/admin/settings' ? 'PUT' : 'POST';
+      if (req.method !== expectedMethod) throw new ApiError('不支持的请求方法', 405);
       const s = session(req, res);
       const requestSessionId = s.id;
       function ensureCurrent() {
         if (sessions.get(requestSessionId) !== s) throw new ApiError('账号状态已改变，请重新操作', 409);
       }
       expireCurrent = () => { ensureCurrent(); s.user = null; rotate(s, res); };
+      if (s.user?.local && typeof progressStore.getAccount === 'function') {
+        const current = await progressStore.getAccount(s.user.id); ensureCurrent();
+        if (!current || current.disabled) {
+          if (url.pathname === '/api/login') s.user = null;
+          else throw new ApiError('账号已停用或不存在', 401);
+        } else s.user = {...s.user, username: current.username, phone: current.phone, role: current.role || 'user', nickname: current.username || current.phone};
+      }
       if (url.pathname === '/api/session' && req.method === 'GET') {
         if (s.user?.local) {
           const recent = await progressStore.getRecentBook(s.user.id); ensureCurrent();
           s.user.lastBookId = recent?.id || ''; s.user.lastBookName = recent?.name || '';
         }
-        const user = s.user?.local ? {...publicUser(s.user), id: s.user.id, userPhone: s.user.phone, nickname: s.user.nickname || s.user.phone, local: true, lastBookId: s.user.lastBookId || '', lastBookName: s.user.lastBookName || ''} : publicUser(s.user);
+        const user = publicUser(s.user?.local ? {...s.user, lastBookId: s.user.lastBookId || '', lastBookName: s.user.lastBookName || ''} : s.user);
         return send(res, 200, {user});
+      }
+      if (adminPath) {
+        if (!s.user?.local || typeof progressStore.getAccount !== 'function') throw new ApiError('需要管理员权限', 403);
+        const current = await progressStore.getAccount(s.user.id); ensureCurrent();
+        if (!current || current.disabled || current.role !== 'admin') throw new ApiError('需要管理员权限', 403);
+        s.user.role = current.role;
+        if (url.pathname === '/api/admin/users' && req.method === 'GET') {
+          const users = await progressStore.listAccounts(); ensureCurrent();
+          return send(res, 200, {users: users.map(user => ({id: String(user.id), username: user.username || null, role: user.role, disabled: user.disabled, createdAt: Number(user.created_at)}))});
+        }
+        if (url.pathname === '/api/admin/settings' && req.method === 'GET') {
+          const registrationOpen = await progressStore.getRegistrationOpen(); ensureCurrent();
+          return send(res, 200, {registrationOpen});
+        }
       }
       if (url.pathname === '/api/local-books' && req.method === 'GET') {
         if (!s.user?.local) throw new ApiError('请先登录本机账号', 401);
         const books = await progressStore.listCachedBooks(); ensureCurrent();
         return send(res, 200, {books});
       }
-      if (req.method !== 'POST') throw new ApiError('不支持的请求方法', 405);
+      if (!['POST', 'PATCH', 'PUT'].includes(req.method)) throw new ApiError('不支持的请求方法', 405);
       const body = await readJson(req);
       ensureCurrent();
+      if (adminPath && url.pathname.startsWith('/api/admin/users/')) {
+        const targetId = url.pathname.split('/').at(-1);
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetId)) throw new ApiError('账号标识无效');
+        if (Object.keys(body).length !== 1 || typeof body.disabled !== 'boolean') throw new ApiError('disabled 必须为布尔值');
+        const target = await progressStore.getAccount(targetId); ensureCurrent();
+        if (!target) throw new ApiError('本机账号不存在', 404);
+        if (target.role === 'admin' && body.disabled) throw new ApiError('不能停用管理员账号', 400);
+        const user = await progressStore.setAccountDisabled(targetId, body.disabled); ensureCurrent();
+        return send(res, 200, {user: {id: String(user.id), username: user.username || null, role: user.role, disabled: user.disabled}});
+      }
+      if (adminPath && url.pathname === '/api/admin/settings') {
+        if (Object.keys(body).length !== 1 || typeof body.registrationOpen !== 'boolean') throw new ApiError('registrationOpen 必须为布尔值');
+        const registrationOpen = await progressStore.setRegistrationOpen(body.registrationOpen); ensureCurrent();
+        return send(res, 200, {registrationOpen});
+      }
       if (body.book_name !== undefined && (typeof body.book_name !== 'string' || !body.book_name.trim() || body.book_name.length > 120)) throw new ApiError('词书名称无效');
       if (['/api/register', '/api/login'].includes(url.pathname)) {
         if (body.mode !== undefined && body.mode !== 'password') throw new ApiError('仅支持本机账号密码登录');
-        if (typeof body.phone !== 'string' || !/^1[0-9]{10}$/.test(body.phone)) throw new ApiError('请输入有效的 11 位手机号');
-        if (typeof body.password !== 'string' || body.password.length < (url.pathname === '/api/register' ? 8 : 1) || body.password.length > 128) throw new ApiError(url.pathname === '/api/register' ? '密码长度须为8到128位' : '手机号或密码错误', url.pathname === '/api/login' ? 401 : 400);
-        limit(`local-auth:${ip}`, 10, 60000); limit(`local-auth-phone:${url.pathname}:${body.phone}`, url.pathname === '/api/register' ? 3 : 10, url.pathname === '/api/register' ? 3600000 : 60000);
+        const mode = typeof body.username === 'string' ? 'username' : 'phone';
+        const identity = mode === 'username' ? body.username : body.phone;
+        if (mode === 'phone' && (typeof identity !== 'string' || !/^1[0-9]{10}$/.test(identity))) throw new ApiError('请输入有效的 11 位手机号');
+        if (typeof body.password !== 'string' || body.password.length < (url.pathname === '/api/register' ? 8 : 1) || body.password.length > 128) throw new ApiError(url.pathname === '/api/register' ? '密码长度须为8到128位' : '账号或密码错误', url.pathname === '/api/login' ? 401 : 400);
+        limit(`local-auth:${ip}`, 10, 60000); limit(`local-auth-identity:${url.pathname}:${String(identity).toLowerCase()}`, url.pathname === '/api/register' ? 3 : 10, url.pathname === '/api/register' ? 3600000 : 60000);
         const authenticate = url.pathname === '/api/register' ? progressStore.registerAccount : progressStore.authenticateAccount;
         if (typeof authenticate !== 'function') throw new ApiError('本机账号服务不可用', 503);
-        const account = await authenticate(body.phone, body.password); ensureCurrent();
-        s.user = {...account, local: true, nickname: account.nickname || account.phone, lastBookId: account.lastBookId || '', lastBookName: account.lastBookName || account.lastBookId || ''};
+        const account = await authenticate(identity, body.password, mode); ensureCurrent();
+        s.user = {...account, local: true, nickname: account.nickname || account.username || account.phone, lastBookId: account.lastBookId || '', lastBookName: account.lastBookName || account.lastBookId || ''};
         s.syncPaused = true; s.localBooks = new Set(); rotate(s, res);
-        const user = {...publicUser(s.user), id: s.user.id, userPhone: s.user.phone, nickname: s.user.nickname, local: true, lastBookId: s.user.lastBookId, lastBookName: s.user.lastBookName};
+        const user = publicUser(s.user);
         return send(res, 200, {user});
       }
       if (url.pathname === '/api/logout') {

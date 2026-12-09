@@ -107,7 +107,7 @@ export function validateParams(name, params = {}) {
 
 export function publicUser(user) {
   if (!user) return null;
-  if (user.local === true) return {id: String(user.id), nickname: user.nickname || user.phone, userPhone: user.phone, local: true, lastBookId: user.lastBookId || "", lastBookName: user.lastBookName || user.lastBookId || ""};
+  if (user.local === true) return {id: String(user.id), nickname: user.username || (user.nickname !== user.phone && user.nickname) || '本机用户', username: user.username || null, role: user.role || 'user', local: true, lastBookId: user.lastBookId || "", lastBookName: user.lastBookName || user.lastBookId || ""};
   const fields = {id:'id', displayId:'display_id', nickname:'nickname', userPhone:'phone', memberLevel:'member_level', membershipStatus:'status_text', vipExpiredTime:'vip_expired_time'};
   return Object.fromEntries(Object.entries(fields).filter(([key, wire]) => Object.hasOwn(user, wire) || Object.hasOwn(user, key)).map(([key, wire]) => [key, user[wire] ?? user[key]]));
 }

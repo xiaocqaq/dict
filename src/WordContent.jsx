@@ -112,7 +112,7 @@ function RootExplanation({ data, source }) {
         </dl>
       )}
       {explanation ? <p>{explanation}</p> : null}
-      {structure ? <p>{structure}</p> : null}
+      {structure && structure.trim() !== explanation.trim() ? <p>{structure}</p> : null}
       {entries.map((entry, index) => {
         const name = text(field(entry, "derived_word_root", "derivedWordRoot"));
         const pie = text(field(entry, "pie_etymology", "pieEtymology", "pie"));
@@ -159,7 +159,7 @@ function RootExplanation({ data, source }) {
   );
 }
 
-function StructureContent({ data, source }) {
+function StructureContent({ data, source, roots }) {
   const entries = Array.isArray(data)
     ? data
     : rows(data).length
@@ -177,12 +177,20 @@ function StructureContent({ data, source }) {
   const fallback = ["structure", "derive", "explanation"]
     .map((key) => text(source[key]))
     .filter(Boolean);
-  const content = paragraphs.length ? paragraphs : fallback;
+  const lines = (values) => values.flatMap((value) => value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+  const seen = new Set(lines([
+    text(field(roots, "explaination", "explanation")), text(roots?.structure),
+    ...rootEntries(roots).map((entry) => text(field(entry, "meaning", "word_root_explain", "wordRootExplain"))),
+  ]).map((line) => line.replace(/\s+/g, " ")));
+  const content = lines(paragraphs.length ? paragraphs : fallback).filter((line) => {
+    const key = line.replace(/\s+/g, " ");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   return content.length ? (
     content.map((paragraph, index) => <p key={index}>{paragraph}</p>)
-  ) : (
-    <p className="muted">原服务暂无构词解析。</p>
-  );
+  ) : null;
 }
 
 function RelatedContent({ data, source, bookId }) {
@@ -322,7 +330,11 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode, reve
             <section className="study-full-section study-construction" aria-busy={structure.loading}>
               <h3 className="sr-only">构词解析</h3>
               <RequestStatus result={structure} />
-              <StructureContent data={structure.data} source={entry} />
+              <StructureContent data={structure.data} source={entry} roots={roots.data} />
+            </section>
+            <section className="study-full-section related-section" aria-busy={roots.loading}>
+              <h3>同源词与派生词</h3>
+              <RelatedContent data={roots.data} source={entry} bookId={bookId} />
             </section>
           </aside>
           <SentenceContent word={word} bookId={bookId} source={entry} />
@@ -352,7 +364,7 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode, reve
           <section className="study-full-section" aria-busy={structure.loading}>
             <h3>构词解析</h3>
             <RequestStatus result={structure} />
-            <StructureContent data={structure.data} source={entry} />
+            <StructureContent data={structure.data} source={entry} roots={roots.data} />
           </section>
           <section
             className="study-full-section related-section"
@@ -366,16 +378,6 @@ function WordBody({ source, word, bookId, children, sessionMeta, studyMode, reve
         <SentenceContent word={word} bookId={bookId} source={entry} />
       </div>}
       </div>
-      {studyMode && <section className="study-related-card" aria-label="同源词与派生词" hidden={!revealDetails}>
-        {revealDetails && <>
-        <h3>同源词与派生词</h3>
-        <RequestStatus result={roots} />
-        <RelatedContent data={roots.data} source={entry} bookId={bookId} />
-        </>}
-      </section>}
-      <p className="detail-notice" hidden={studyMode && !revealDetails}>
-        内容来自词典数据。部分内容可能需要登录或会员权限。
-      </p>
     </article>
   );
 }

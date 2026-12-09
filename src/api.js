@@ -15,12 +15,12 @@ export function hasMore(data, list, size) {
   const explicit = field(data, "has_next", "hasNext");
   return typeof explicit === "boolean" ? explicit : list.length === size;
 }
-export async function request(path, body, timeout = 25000) {
+export async function request(path, body, timeout = 25000, method) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const response = await fetch(path, {
-      method: body === undefined ? "GET" : "POST",
+      method: method || (body === undefined ? "GET" : "POST"),
       credentials: "same-origin",
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),

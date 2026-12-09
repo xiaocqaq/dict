@@ -43,13 +43,13 @@ try{
   async function checkLayout(scope,width){
     await page.setViewportSize({width,height:1000});
     await page.evaluate(()=>document.documentElement.style.setProperty('--safe-bottom','34px'));
-    const boxes=await scope.evaluate(el=>{const box=s=>{const b=el.querySelector(s).getBoundingClientRect();return{x:b.x,top:b.top,bottom:b.bottom,width:b.width};};return{meaning:box('.study-meanings'),roots:box('.study-roots'),sentence:box('.sentence-section'),related:box('.study-related-card'),separator:getComputedStyle(el.querySelector('.sentence-section')).borderTopWidth};});
+    const boxes=await scope.evaluate(el=>{const box=s=>{const b=el.querySelector(s).getBoundingClientRect();return{x:b.x,top:b.top,bottom:b.bottom,width:b.width};};return{meaning:box('.study-meanings'),roots:box('.study-reference'),related:box('.related-section'),sentence:box('.sentence-section'),separator:getComputedStyle(el.querySelector('.sentence-section')).borderTopWidth};});
     assert.equal(await scope.locator('.study-detail-grid > .study-meanings').count(),1,'meanings is an independent module');
     assert.equal(await scope.locator('.study-detail-grid > .sentence-section').count(),1,'sentences is an independent module');
     assert.equal(boxes.separator,'1px','visible module separator');
     if(width<=700){assert.ok(boxes.roots.top>=boxes.meaning.bottom);assert.ok(boxes.sentence.top>=boxes.roots.bottom,'mobile examples follow roots and construction');}
-    else{assert.ok(Math.abs(boxes.meaning.top-boxes.roots.top)<2);assert.ok(boxes.sentence.top>boxes.meaning.bottom);assert.ok(Math.abs(boxes.sentence.x-boxes.meaning.x)<2);assert.ok(boxes.sentence.width<boxes.related.width);}
-    assert.ok(boxes.related.top>=boxes.sentence.bottom,'examples precede related words');
+    else{assert.ok(Math.abs(boxes.meaning.top-boxes.roots.top)<2);assert.ok(boxes.sentence.top>boxes.meaning.bottom);assert.ok(Math.abs(boxes.sentence.x-boxes.meaning.x)<2);assert.ok(boxes.sentence.width<boxes.related.width);assert.ok(boxes.related.x>boxes.meaning.x,'related words share the right analysis region');}
+    assert.ok(boxes.related.top>=boxes.roots.top&&boxes.related.bottom<=boxes.roots.bottom,'related words stay inside root analysis');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'no horizontal overflow at '+width);
     assert.equal(await page.locator('.topbar').evaluate(e=>e.getBoundingClientRect().height),width<=700?47:44,'compact topbar');
     assert.equal(await study.locator('.study-word').first().evaluate(e=>getComputedStyle(e).fontFamily),await page.locator('html').evaluate(e=>getComputedStyle(e).fontFamily),'study word uses the global sans-serif stack');

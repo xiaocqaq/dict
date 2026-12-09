@@ -1,6 +1,6 @@
 {
   "name": "rootwords-web",
-  "version": "2.3.9",
+  "version": "2.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -11,7 +11,7 @@
     "build": "vite build",
     "dev": "vite",
     "test": "node --test --test-concurrency=1",
-    "test:browser": "node browser-tests/auth.mjs && node browser-tests/react.mjs && node browser-tests/background-sync.mjs"
+    "test:browser": "node browser-tests/auth.mjs && node browser-tests/react.mjs && node browser-tests/background-sync.mjs && node browser-tests/admin.mjs"
   },
   "dependencies": {
     "pg": "8.16.3",

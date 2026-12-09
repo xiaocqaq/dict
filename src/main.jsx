@@ -66,10 +66,10 @@ function App() {
     setReady(true);
   }, []);
   const api = useCallback(
-    async (path, body, timeout) => {
+    async (path, body, timeout, method) => {
       const gen = generation.current;
       try {
-        const result = await request(path, body, timeout);
+        const result = await request(path, body, timeout, method);
         if (gen !== generation.current) {
           const e = new Error("账号状态已改变，请重新操作");
           e.status = 409;
