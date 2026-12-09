@@ -417,6 +417,7 @@ function Workspace({ user, ready, api, call, notify, go, view, openAccount, setD
       {detail && (
         <Dialog
           wide
+          className={detail.kind === "word" ? "dialog-word" : undefined}
           titleHidden={detail.kind === "word"}
           singleLineTitle={detail.kind === "root"}
           title={

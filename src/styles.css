@@ -204,6 +204,9 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .detail-notice { color: var(--muted); font-size: .75rem; padding-top: 20px; margin-top: 28px; border-top: 1px solid var(--line); }
 .dialog { width: min(520px,calc(100% - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--line); border-radius: 22px; background: var(--card); color: var(--ink); box-shadow: 0 24px 90px #00000030; overscroll-behavior: contain; }
 .dialog-wide { width: min(1120px,calc(100% - 48px)); }
+:root:has(.dialog[open]) { overflow: hidden; overscroll-behavior: none; }
+/* Fix the background in place even when iOS lets body overflow scroll. */
+:root:has(.dialog[open]) body { position: fixed; top: var(--dialog-scroll-top, 0px); inset-inline: 0; }
 .dialog::backdrop { background: #17171c66; }
 .dialog-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px; background: var(--card); border-bottom: 1px solid var(--line); }
 .dialog-header-floating { position: absolute; top: 12px; right: 16px; justify-content: flex-end; padding: 0; border: 0; background: transparent; }
@@ -497,3 +500,17 @@ main:has(.daily-view.is-studying:not([hidden])) { padding: 16px 40px 120px; }
 .study-root-group .word-list { grid-template-columns: minmax(0,1fr); gap: 0; margin-top: 4px; }
 .study-root-group .word-card { padding: 0 0 0 4px; border: 0; border-radius: 0; }
 .study-root-group .word-card + .word-card { border-top: 1px solid var(--line); }
+
+.dialog-word { width: min(960px, calc(100% - 32px)); max-height: min(860px, calc(100dvh - 48px)); }
+.dialog-word .dialog-body { padding: 12px clamp(14px, 2.5vw, 24px) 16px; }
+.dialog-word .dialog-header-floating { top: 12px; right: clamp(14px, 2.5vw, 24px); padding: 0; }
+.dialog-word .word-content-study .study-word-card { padding: 0; border: 0; box-shadow: none; }
+.dialog-word .word-content-study .word-content-header { padding-bottom: 8px; margin-bottom: 12px; }
+.dialog-word .word-content-study .study-word-line { flex-wrap: nowrap; padding-inline-end: 48px; }
+.dialog-word .word-content-study .study-word { font-size: clamp(1.625rem, 3vw, 2rem); margin: 0; }
+.dialog-word .is-studying .study-detail-grid { gap: 12px 20px; }
+.dialog-word .is-studying .study-full-section p, .dialog-word .is-studying .sentence p, .dialog-word .root-facts { font-size: .875rem; line-height: 1.55; }
+.dialog-word .is-studying .study-reference { padding-inline-start: 16px; }
+@media (max-width: 700px) {
+  .dialog-word .is-studying .study-reference { padding: 12px 0 0; }
+}

@@ -167,21 +167,31 @@ export function VoiceButton({ word, type = 1, children, className }) {
     </button>
   );
 }
-export function Dialog({ title, onClose, children, wide = false, titleHidden = false, singleLineTitle = false }) {
+export function Dialog({ title, onClose, children, wide = false, titleHidden = false, singleLineTitle = false, className = "" }) {
   const ref = useRef(null);
   const headingRef = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
+    const root = document.documentElement;
+    if (!document.querySelector(".dialog[open]")) {
+      root.style.setProperty("--dialog-scroll-top", `${-window.scrollY}px`);
+    }
     dialog.showModal();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      if (document.querySelector(".dialog[open]")) return;
+      const scrollY = -parseFloat(root.style.getPropertyValue("--dialog-scroll-top"));
+      root.style.removeProperty("--dialog-scroll-top");
+      window.scrollTo(0, scrollY);
+    };
   }, []);
   useEffect(() => {
-    if (singleLineTitle) headingRef.current?.focus({ preventScroll: true });
-  }, [singleLineTitle, title]);
+    if (titleHidden || singleLineTitle) headingRef.current?.focus({ preventScroll: true });
+  }, [titleHidden, singleLineTitle, title]);
   return (
     <dialog
       ref={ref}
-      className={`dialog ${wide ? "dialog-wide" : ""}`}
+      className={`dialog${wide ? " dialog-wide" : ""}${className ? ` ${className}` : ""}`}
       onCancel={(event) => {
         event.preventDefault();
         onClose(event);
@@ -196,7 +206,7 @@ export function Dialog({ title, onClose, children, wide = false, titleHidden = f
           id="dialog-title"
           className={titleHidden ? "sr-only" : singleLineTitle ? "dialog-title-single-line" : undefined}
           ref={headingRef}
-          tabIndex={singleLineTitle ? -1 : undefined}
+          tabIndex={titleHidden || singleLineTitle ? -1 : undefined}
           title={singleLineTitle ? title : undefined}
         >{title}</h2>
         <button type="button" aria-label="关闭弹窗" onClick={onClose}>

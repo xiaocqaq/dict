@@ -75,9 +75,18 @@ try{
   await page.locator('dialog').getByRole('button',{name:'wayward',exact:true}).waitFor();
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:320,height:720});
-  await groups.nth(1).getByRole('button',{name:longRoot,exact:true}).click();
+  const rootOpener=groups.nth(1).getByRole('button',{name:longRoot,exact:true});
+  await rootOpener.scrollIntoViewIfNeeded();
+  const scrollBefore=await page.evaluate(()=>scrollY);
+  assert.ok(scrollBefore>0,'open the dialog from a scrolled page');
+  await rootOpener.click();
   const rootDialog=page.getByRole('dialog',{name:longRoot});
   await rootDialog.getByRole('button',{name:'submerge',exact:true}).waitFor();
+  const backgroundTop=()=>page.locator('.workspace').evaluate(e=>e.getBoundingClientRect().top);
+  assert.ok(Math.abs(await backgroundTop()+scrollBefore)<1,'opening a modal preserves background position');
+  await page.mouse.move(2,200);await page.mouse.wheel(0,600);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.ok(Math.abs(await backgroundTop()+scrollBefore)<1,'wheel on the backdrop cannot move the page');
   const heading=rootDialog.getByRole('heading',{name:longRoot,exact:true});
   assert.equal(await heading.count(),1,'root title is not repeated in the body');
   assert.ok(await heading.evaluate(e=>{const s=getComputedStyle(e);return document.activeElement===e&&s.whiteSpace==='nowrap'&&s.textOverflow==='ellipsis'&&e.scrollWidth>e.clientWidth;}),'long mobile title truncates visually and keeps focus off the close button');
@@ -87,11 +96,24 @@ try{
   assert.ok(await close.evaluate(e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return s.borderWidth==='0px'&&s.borderRadius==='0px'&&s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.fontSize==='18px'&&r.width>=44&&r.height>=44;}),'close icon is smaller and unframed without sacrificing touch target');
   await page.keyboard.press('Tab');assert.ok(await close.evaluate(e=>e===document.activeElement&&getComputedStyle(e).outlineWidth!=='0px'),'keyboard focus stays visible');
   await page.keyboard.press('Enter');assert.equal(await rootDialog.count(),0);
+  assert.equal(await page.evaluate(()=>scrollY),scrollBefore,'closing a modal restores page scroll');
   await page.setViewportSize({width:1440,height:1000});
   const save=study.locator('.word-content-header .save-button');await save.click();assert.equal(await save.getAttribute('aria-pressed'),'true');await save.click();assert.equal(await save.getAttribute('aria-pressed'),'false');await save.focus();assert.equal(await save.evaluate(e=>e===document.activeElement),true);await page.keyboard.press('Space');assert.equal(await save.getAttribute('aria-pressed'),'true');
   for(const [width,name] of [[1440,'desktop'],[390,'mobile']]){await page.setViewportSize({width,height:1000});await page.getByRole('button',{name:'暗色',exact:true}).click();await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:'artifacts/layout-2.3.6-'+name+'.png',fullPage:true});}
   await page.getByRole('button',{name:'亮色',exact:true}).click();assert.equal(await page.locator('html').getAttribute('data-color-scheme'),'light');await page.getByRole('button',{name:'跟随系统',exact:true}).click();
+  await page.setViewportSize({width:390,height:720});
+  const headingSize=await study.locator('.word-content-header').evaluate(el=>({height:el.getBoundingClientRect().height,font:parseFloat(getComputedStyle(el.querySelector('.study-word')).fontSize)}));
   await page.locator('[data-view=search]').click();await page.locator('#search-input').fill('subway');await page.locator('#search-form button[type=submit]').click();await page.locator('#search-results .word-link').click();const dialog=page.locator('dialog');await dialog.locator('.sentence').first().waitFor();await dialog.locator('.related-words .word-card').first().waitFor();
+  assert.ok(await dialog.evaluate((el,study)=>{const title=el.querySelector('.study-word'),header=el.querySelector('.word-content-header');return parseFloat(getComputedStyle(title).fontSize)<study.font&&header.getBoundingClientRect().height<study.height&&el.scrollWidth===el.clientWidth;},headingSize),'modal word and header are smaller than the study card');
+  const wordClose=await dialog.getByRole('button',{name:'关闭弹窗'}).boundingBox();
+  const wordSave=await dialog.locator('.word-content-header .save-button').boundingBox();
+  assert.ok(wordSave.x+wordSave.width<=wordClose.x&&wordClose.width>=44&&wordClose.height>=44,'close and save never overlap');
+  assert.notEqual(await dialog.getByRole('button',{name:'关闭弹窗'}).evaluate(el=>el===document.activeElement),true,'opening does not highlight the close button');
+  const dialogBox=await dialog.boundingBox();
+  await page.mouse.move(dialogBox.x+dialogBox.width/2,dialogBox.y+dialogBox.height/2);await page.mouse.wheel(0,400);
+  await page.waitForFunction(()=>document.querySelector('.dialog-word').scrollTop>0);
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.body).position),'fixed','modal content scrolls independently');
   await page.keyboard.press('Escape');assert.equal(await page.locator('dialog').count(),0);
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.body).position),'static','page unlocks after Escape');
   assert.deepEqual(errors,[]);console.log('PASS: six widths, grouped 2–3 words, inline root glosses, construction deduplication, balanced columns, full root dialog, iOS safe-area, themes, no script errors');
 }finally{await browser.close();await new Promise(r=>server.close(r));}
