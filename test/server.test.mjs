@@ -155,6 +155,23 @@ test('sessions expire and logout succeeds even when upstream is unavailable',asy
   assert.equal((await h.request('/api/logout',{})).response.status,200);
   assert.equal((await h.request('/api/session')).body.user,null);
 });
+test('active sessions keep a browser-session cookie and expire after 12 hours idle', async t => {
+  let now = 0;
+  const h = await harness(t, async () => ({status: 200}), {clock: () => now});
+  await h.request('/api/register', {phone: '13800000000', password: 'password-1'});
+  const login = await h.request('/api/login', {mode: 'password', phone: '13800000000', password: 'password-1'});
+  assert.ok(login.response.headers.get('set-cookie').includes('HttpOnly; SameSite=Strict; Path=/'));
+  assert.doesNotMatch(login.response.headers.get('set-cookie'), /(?:Max-Age|Expires)=/i);
+  now = 11 * 60 * 60 * 1000;
+  const active = await h.request('/api/session');
+  assert.equal(active.body.user.id, 'local:13800000000');
+  assert.equal(active.response.headers.get('set-cookie'), null);
+  assert.equal(active.cookie, login.cookie);
+  now = 13 * 60 * 60 * 1000;
+  assert.equal((await h.request('/api/session')).body.user.id, 'local:13800000000');
+  now = 26 * 60 * 60 * 1000;
+  assert.equal((await h.request('/api/session')).body.user, null);
+});
 test('expired authorization while loading a book clears the login session', async t => {
   const h = await harness(t, async () => ({status:200}), {bookLoader:async()=>{throw new ApiError('登录已过期',401);}});
   await h.request('/api/register',{phone:'13800000000',password:'password-1'});

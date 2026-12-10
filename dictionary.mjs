@@ -8,7 +8,9 @@ export function createDictionaryCache({storage, upstream, clock = Date.now, ttl 
     if (!CACHEABLE.has(name)) return upstream(routes[name][0], params, session);
     const scope = session.user ? `user:${session.user.id}` : 'public';
     const key = JSON.stringify(Object.entries(params).sort(([a], [b]) => a.localeCompare(b)));
-    const cached = await storage.getLookup(scope, name, key);
+    let cached;
+    try { cached = await storage.getLookup(scope, name, key); }
+    catch { console.error('Dictionary cache read failed'); }
     if (cached && cached.expiresAt > clock()) return cached.result;
     const identity = JSON.stringify([scope, name, key]);
     if (pending.has(identity)) return pending.get(identity);
@@ -16,7 +18,10 @@ export function createDictionaryCache({storage, upstream, clock = Date.now, ttl 
     const request = (async () => {
       const expiresAt = clock() + ttl;
       const result = await upstream(routes[name][0], params, session);
-      if (Number(result.status) === 200 && expiresAt > clock()) await storage.putLookup(scope, name, key, result, expiresAt);
+      if (Number(result.status) === 200 && expiresAt > clock()) {
+        try { await storage.putLookup(scope, name, key, result, expiresAt); }
+        catch { console.error('Dictionary cache write failed'); }
+      }
       return result;
     })();
     pending.set(identity, request);

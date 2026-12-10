@@ -22,6 +22,15 @@ test('Gson snapshots with omitted nullable dates restore without losing rows', (
   assert.equal(restored.LearningDataTable[0].wordId, 'word');
 });
 
+test('legacy ZIP snapshots round-trip duplicate learning rows without loss', () => {
+  const snapshot = emptySnapshot('book');
+  const row = {wordId:'word',list:1,reviewTimes:0,learnDate:'2026-12-01',learnWrong:0,reviewDate1:null,reviewWrong1:0,reviewDate2:null,reviewWrong2:0,reviewDate3:null,reviewWrong3:0,reviewDate4:null,reviewWrong4:0,reviewDate5:null,reviewWrong5:0};
+  snapshot.LearningDataTable = [row, {...row, reviewTimes:1, reviewDate1:'2026-12-02'}];
+  const imported = decodeSnapshot(archive(entries(snapshot)), 'book');
+  assert.deepEqual(imported, snapshot);
+  assert.deepEqual(decodeSnapshot(encodeSnapshot(imported), 'book'), snapshot);
+});
+
 test('snapshot round-trips APK-shaped data and emits standard UTF-8 ZIP records', () => {
   const snapshot = emptySnapshot('词书-甲'); snapshot.LearningDataTable.push({wordId:'学习',list:1,reviewTimes:2,learnDate:'2026-12-07',learnWrong:0,reviewDate1:null,reviewWrong1:0,reviewDate2:'',reviewWrong2:0,reviewDate3:'',reviewWrong3:0,reviewDate4:'',reviewWrong4:0,reviewDate5:'',reviewWrong5:0});
   const zip = encodeSnapshot(snapshot); assert.equal(zip.readUInt32LE(0),0x04034b50); assert.equal(zip.readUInt16LE(6),0x0800); assert.ok(zip.includes(Buffer.from('学习')));

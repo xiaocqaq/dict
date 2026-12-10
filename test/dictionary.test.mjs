@@ -22,3 +22,21 @@ test('parallel lookups share a request and a failed request can retry', async ()
   assert.ok(results.every(r=>r.status==='rejected'));assert.equal(calls,1);
   await call('searchWord',{key:'word'},{user:null});assert.equal(calls,2);
 });
+
+test('cache write failures do not fail a successful dictionary lookup', async () => {
+  let writes = 0;
+  const call = createDictionaryCache({
+    storage: {getLookup: async () => null, putLookup: async () => { writes++; throw new Error('cache unavailable'); }},
+    upstream: async () => ({status: 200, data: ['definition']}),
+  });
+  assert.deepEqual(await call('searchWord', {key: 'word'}, {user: null}), {status: 200, data: ['definition']});
+  assert.equal(writes, 1);
+});
+
+test('cache read failures fall back to the upstream dictionary', async () => {
+  const call = createDictionaryCache({
+    storage: {getLookup: async () => { throw new Error('cache unavailable'); }, putLookup: async () => {}},
+    upstream: async () => ({status: 200, data: ['definition']}),
+  });
+  assert.deepEqual(await call('searchWord', {key: 'word'}, {user: null}), {status: 200, data: ['definition']});
+});

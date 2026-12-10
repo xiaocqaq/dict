@@ -63,6 +63,7 @@ test('review API returns learned due words and records an unknown answer without
  const h=await fixture(t);await h.login();const snapshot=emptySnapshot('book');snapshot.LearningDataTable=[reviewRow('2')];snapshot.learned_words=['2'];await h.store.save('A','book',{snapshot,lastAck:0,dirty:false,revision:0});
  let result=await h.action('review-cards');assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.canReview,true);assert.deepEqual(result.reviewCards.map(word=>word.word_id),['2']);assert.equal(result.revision,0);
  result=await h.action('review-answer',{revision:0,wordId:'2',known:false});assert.equal(result.status,200);assert.equal(result.revision,1);assert.equal(result.dirty,false);
+  assert.deepEqual(result.reviewCards,[],'answer response includes the fresh due-card queue');
  const saved=await h.store.load('A','book');assert.equal(saved.snapshot.LearningDataTable[0].reviewTimes,0);assert.equal(saved.snapshot.LearningDataTable[0].reviewWrong1,1);
  result=await h.action('review-cards');assert.equal(result.status,200);assert.deepEqual(result.reviewCards,[],'same-day wrong answer is suppressed');
 });
@@ -75,7 +76,7 @@ test('a dated batch expires at Beijing midnight without blocking review or chang
  snapshot.CleanUpRecordTable = [{date: '2026-12-07', stage: 'STUDY'}];
  snapshot.SummaryTable = [{wordId: '1'}];
  await h.store.save('A', 'book', {snapshot, lastAck: 0, dirty: false, revision: 0});
- assert.equal((await h.action('review-cards')).canReview, false);
+ assert.equal((await h.action('review-cards')).canReview, true);
  h.setTime(Date.parse('2026-12-08T00:00:00+08:00'));
  const state = await h.action('state');
  assert.equal(state.learning.current, null);
@@ -93,9 +94,9 @@ test('a dated batch expires at Beijing midnight without blocking review or chang
  assert.deepEqual((await h.store.load('A', 'book')).snapshot.BatchTable, []);
 });
 
-test('review API protects an unfinished daily batch',async t=>{
- const h=await fixture(t);await h.login();const snapshot=emptySnapshot('book');snapshot.LearningDataTable=[reviewRow('2')];snapshot.BatchTable=[{wordId:'3',type:'RECOLLECT'}];await h.store.save('A','book',{snapshot,lastAck:0,dirty:false,revision:0});
- let result=await h.action('review-cards');assert.equal(result.status,200);assert.equal(result.canReview,false);assert.deepEqual(result.reviewCards,[]);
- result=await h.action('review-answer',{revision:0,wordId:'2',known:true});assert.equal(result.status,409);assert.match(result.msg,/先完成当前每日学习任务/);
- assert.deepEqual((await h.store.load('A','book')).snapshot.BatchTable,[{wordId:'3',type:'RECOLLECT'}]);
+test('review API works independently and preserves an unfinished daily batch',async t=>{
+ const h=await fixture(t);await h.login();const snapshot=emptySnapshot('book');snapshot.LearningDataTable=[reviewRow('2')];snapshot.BatchTable=[{wordId:'3',type:'RECOLLECT'}];snapshot.CleanUpRecordTable=[{date:'2026-12-07',stage:'STUDY'}];await h.store.save('A','book',{snapshot,lastAck:0,dirty:false,revision:0});
+ let result=await h.action('review-cards');assert.equal(result.status,200);assert.deepEqual(result.reviewCards.map(word=>word.word_id),['2']);
+ result=await h.action('review-answer',{revision:0,wordId:'2',known:true});assert.equal(result.status,200);assert.equal(result.revision,1);assert.equal(result.learning.current.stage,'new');
+ const saved=(await h.store.load('A','book')).snapshot;assert.deepEqual(saved.BatchTable,[{wordId:'3',type:'RECOLLECT'}]);assert.deepEqual(saved.CleanUpRecordTable,[{date:'2026-12-07',stage:'STUDY'}]);
 });

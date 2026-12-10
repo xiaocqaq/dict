@@ -74,8 +74,8 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
   }
   const configuredOrigin = publicOrigin ? new URL(publicOrigin).origin : '';
   if (configuredOrigin && !/^https?:/.test(configuredOrigin)) throw new Error('PUBLIC_ORIGIN must use HTTP(S)');
-  function cookie(res, id, age = SESSION_TTL / 1000) {
-    res.setHeader('Set-Cookie', `rw_session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${configuredOrigin.startsWith('https:') ? '; Secure' : ''}`);
+  function cookie(res, id) {
+    res.setHeader('Set-Cookie', `rw_session=${id}; HttpOnly; SameSite=Strict; Path=/${configuredOrigin.startsWith('https:') ? '; Secure' : ''}`);
   }
   function clean(now) {
     for (const [id, s] of sessions) if (now - s.lastSeen > (s.user ? SESSION_TTL : 15 * 60000)) sessions.delete(id);
@@ -353,8 +353,7 @@ export function createApp({upstream = callUpstream, publicOrigin = process.env.P
             learning.choices = options.map(word => ({wordId: word.word_id, word: word.word, meaning: word.full_meaning}));
             for (let i = learning.choices.length - 1; i > 0; i--) { const j = randomInt(i + 1); [learning.choices[i], learning.choices[j]] = [learning.choices[j], learning.choices[i]]; }
           }
-          const canReview = !learning.current;
-          return {learning, ...(body.action === 'review-cards' ? {reviewCards: canReview ? dueReviewCards(record.snapshot, words, now) : [], canReview} : {}), revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: cloudReadOnly ? null : await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, cloudReadOnly, backgroundSync: backgroundSync && !cloudReadOnly};
+          return {learning, ...(['review-cards', 'review-answer'].includes(body.action) ? {reviewCards: dueReviewCards(record.snapshot, words, now), canReview: true} : {}), revision: record.revision, dirty: record.dirty, lastAck: record.lastAck, sync: cloudReadOnly ? null : await progressStore.syncStatus(userId, bookId), storage: progressStore.backend, cloudReadOnly, backgroundSync: backgroundSync && !cloudReadOnly};
         });
         ensureCurrent(); await rememberBook(s, bookId, body.book_name, ensureCurrent);
         return send(res, 200, {...result, bookId, bookName: s.user?.lastBookName || body.book_name || bookId});

@@ -89,13 +89,147 @@ test('flashcard review follows intervals, retries unknown cards, and retires com
   assert.equal(dueReviewCards(snapshot, words, now + 20 * 86400000).some(word => word.word_id === '3'), false);
 });
 
-test('flashcard review does not discard an active daily batch', () => {
+test('new words enter the first review on the same day; later rounds keep their interval', () => {
+  const snapshot = emptySnapshot('book');
+  snapshot.LearningDataTable = [row('1', {learnDate: '2026-12-07'})];
+  assert.deepEqual(dueReviewCards(snapshot, words, now).map(word => word.word_id), ['1']);
+  answerReviewCard(snapshot, words, {wordId: '1', known: true}, now);
+  assert.deepEqual(dueReviewCards(snapshot, words, now), []);
+  assert.deepEqual(dueReviewCards(snapshot, words, now + 86400000), []);
+  assert.equal(dueReviewCards(snapshot, words, now + 2 * 86400000)[0].word_id, '1');
+});
+
+test('legacy duplicate records share one review card and advance the most progressed row', () => {
+  const snapshot = emptySnapshot('book');
+  const older = row('1');
+  const advanced = row('1', {reviewTimes: 1, reviewDate1: '2026-12-03'});
+  snapshot.LearningDataTable = [older, advanced, {...advanced}];
+  assert.equal(getLearningState(snapshot, words, now).reviewDue, 1);
+  assert.deepEqual(dueReviewCards(snapshot, words, now).map(word => word.word_id), ['1']);
+  answerReviewCard(snapshot, words, {wordId: '1', known: true}, now);
+  assert.equal(advanced.reviewTimes, 2);
+  assert.equal(older.reviewTimes, 0);
+  assert.equal(getLearningState(snapshot, words, now).reviewDue, 0);
+  assert.equal(snapshot.LearningDataTable.length, 3);
+});
+
+test('daily review schedules legacy duplicate records once and updates the same row', () => {
+  const snapshot = emptySnapshot('book');
+  const older = row('1');
+  const advanced = row('1', {reviewTimes: 1, reviewDate1: '2026-12-03'});
+  snapshot.LearningDataTable = [older, advanced, {...advanced}];
+  nextTask(snapshot, words, 'review', now);
+  assert.deepEqual(snapshot.BatchTable, [{wordId: '1', type: 'RECOLLECT'}]);
+  assert.equal(answer(snapshot).reviewDue, 0);
+  assert.equal(advanced.reviewTimes, 2);
+});
+
+test('an incomplete duplicate cannot hide a review with a valid scheduling date', () => {
+  const snapshot = emptySnapshot('book');
+  const scheduled = row('1', {reviewTimes: 1, reviewDate1: '2026-12-03'});
+  const incomplete = row('1', {reviewTimes: 1, reviewDate2: '2026-12-06'});
+  snapshot.LearningDataTable = [scheduled, incomplete];
+  assert.deepEqual(dueReviewCards(snapshot, words, now).map(word => word.word_id), ['1']);
+  nextTask(snapshot, words, 'review', now);
+  answer(snapshot);
+  assert.equal(scheduled.reviewTimes, 2);
+  assert.equal(incomplete.reviewTimes, 1);
+});
+
+test('legacy duplicate learning records only count once toward the daily quota', () => {
+  const snapshot = emptySnapshot('book', 2);
+  const learned = row('1', {learnDate: dayString(now)});
+  snapshot.LearningDataTable = [learned, {...learned}];
+  const state = getLearningState(snapshot, words, now);
+  assert.equal(state.todayLearned, 1);
+  assert.equal(state.newRemaining, 1);
+});
+
+test('resumed daily review skips duplicate copies of an exercise from a legacy batch', () => {
+  const snapshot = emptySnapshot('book');
+  snapshot.LearningDataTable = [row('1'), row('1')];
+  const recollect = {wordId: '1', type: 'RECOLLECT'};
+  const spell = {wordId: '1', type: 'SPELL'};
+  snapshot.BatchTable = [recollect, {...recollect}, spell];
+  snapshot.CleanUpRecordTable = [{date: dayString(now), stage: 'EBBINGHAUS_REVIEW'}];
+  answer(snapshot);
+  assert.deepEqual(snapshot.BatchTable, [spell]);
+  answer(snapshot);
+  assert.equal(snapshot.LearningDataTable[0].reviewTimes, 1);
+  assert.equal(snapshot.BatchTable.length, 0);
+});
+
+test('flashcard review is independent and preserves an active daily batch', () => {
   const snapshot = emptySnapshot('book');
   snapshot.LearningDataTable = [row('1', {learnDate: '2026-12-01'})];
   snapshot.BatchTable = [{wordId: '2', type: 'RECOLLECT'}];
-  const preserved = structuredClone(snapshot);
-  assert.throws(() => answerReviewCard(snapshot, words, {wordId: '1', known: true}, now), /先完成当前每日学习任务/);
-  assert.deepEqual(snapshot, preserved);
+  snapshot.CleanUpRecordTable = [{date: '2026-12-07', stage: 'STUDY'}];
+  const result = answerReviewCard(snapshot, words, {wordId: '1', known: true}, now);
+  assert.equal(result.current.stage, 'new');
+  assert.deepEqual(snapshot.BatchTable, [{wordId: '2', type: 'RECOLLECT'}]);
+  assert.deepEqual(snapshot.CleanUpRecordTable, [{date: '2026-12-07', stage: 'STUDY'}]);
+  assert.equal(snapshot.LearningDataTable[0].reviewTimes, 1);
+});
+
+test('flashcard review clears pending new words only with a known past stage', () => {
+  const pending = [{wordId: '2'}];
+  const cases = [
+    [{date: '2026-12-06', stage: 'STUDY'}, []],
+    [{date: '2026-12-07', stage: 'STUDY'}, pending],
+    [{date: '2026-12-06', stage: 'IMPORTED_UNKNOWN'}, pending],
+    [null, pending],
+  ];
+  for (const [previous, expected] of cases) {
+    const snapshot = emptySnapshot('book');
+    snapshot.LearningDataTable = [row('1')];
+    snapshot.TodayTaskTable = [...pending];
+    if (previous) snapshot.CleanUpRecordTable = [previous];
+    answerReviewCard(snapshot, words, {wordId: '1', known: true}, now);
+    assert.deepEqual(snapshot.TodayTaskTable, expected, JSON.stringify(previous));
+  }
+});
+
+test('flashcard review retains an expired batch with unknown imported task data', () => {
+  const snapshot = emptySnapshot('book');
+  snapshot.LearningDataTable = [row('1')];
+  snapshot.BatchTable = [{wordId: '2', type: 'IMPORTED_UNKNOWN'}];
+  snapshot.CleanUpRecordTable = [{date: '2026-12-06', stage: 'STUDY'}];
+  const batch = structuredClone(snapshot.BatchTable);
+  answerReviewCard(snapshot, words, {wordId: '1', known: true}, now);
+  assert.deepEqual(snapshot.BatchTable, batch);
+});
+
+test('daily review completes the first round for words learned today', () => {
+  const snapshot = emptySnapshot('book');
+  snapshot.BookAlgorithmTable.isSpellInReview = true;
+  snapshot.LearningDataTable = [row('1', {learnDate: '2026-12-07'})];
+  nextTask(snapshot, words, 'review', now);
+  answer(snapshot);
+  assert.equal(snapshot.LearningDataTable[0].reviewTimes, 0);
+  answer(snapshot);
+  assert.equal(snapshot.LearningDataTable[0].reviewTimes, 1);
+  assert.equal(snapshot.LearningDataTable[0].reviewDate1, '2026-12-07');
+  assert.equal(snapshot.BatchTable.length, 0);
+  assert.deepEqual(dueReviewCards(snapshot, words, now), []);
+});
+
+test('daily review resumes after flashcards without counting a second round', () => {
+  for (const known of [true, false]) {
+    const snapshot = emptySnapshot('book');
+    snapshot.BookAlgorithmTable.isSpellInReview = true;
+    snapshot.LearningDataTable = [row('1')];
+    nextTask(snapshot, words, 'review', now);
+    const batch = structuredClone(snapshot.BatchTable);
+    const tasks = structuredClone(snapshot.TodayTaskTable);
+    answerReviewCard(snapshot, words, {wordId: '1', known}, now);
+    assert.deepEqual(snapshot.BatchTable, batch);
+    assert.deepEqual(snapshot.TodayTaskTable, tasks);
+    assert.equal(getLearningState(snapshot, words, now).current.stage, 'review');
+    answer(snapshot);
+    answer(snapshot);
+    assert.equal(snapshot.LearningDataTable[0].reviewTimes, known ? 1 : 0);
+    assert.equal(snapshot.LearningDataTable[0].reviewWrong1, known ? 0 : 1);
+  }
 });
 
 test('review advances only after every exercise is correct on the same day, including after reload', () => {
